@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, RedirectIfAuthenticated, RequireAuth } from './auth/AuthProvider';
+import { Analytics } from '@vercel/analytics/react';
 
 import Login from './components/Login'; // This imports the JSX component
 import ResetPassword from './components/ResetPassword';
@@ -28,6 +29,7 @@ function App() {
           <Route path='*' element={<Navigate to="/login" replace />} />
         </Routes>
       </Router>
+      <Analytics />
     </AuthProvider>
   );
 }
