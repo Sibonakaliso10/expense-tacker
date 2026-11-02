@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { LayoutDashboard, ArrowLeftRight, PlusCircle, LogOut, Wallet, PiggyBank, BarChart3, Settings as SettingsIcon, Menu, X } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, PlusCircle, LogOut, Wallet, PiggyBank, BarChart3, Settings as SettingsIcon, CircleHelp, Menu, X, Banknote, Landmark } from 'lucide-react';
 import ProfileCard from './ProfileCard';
 
 // javaScript array of objects
@@ -10,10 +10,13 @@ import ProfileCard from './ProfileCard';
 const NAV_ITEMS = [
     {key:'overview', label: 'Overview',icon: LayoutDashboard},
     {key:'transactions', label: 'Transactions',icon: ArrowLeftRight},
+    {key:'income', label: 'Income', icon: Banknote},
+    {key:'accounts', label: 'Accounts', icon: Landmark},
     {key:'add-expense',label: 'Add Expense', icon: PlusCircle},
     {key:'budgets', label: 'Budgets', icon: PiggyBank},
     {key: 'analytics', label:'Analytics', icon: BarChart3},
     {key: 'settings', label: 'Settings', icon: SettingsIcon},
+    {key: 'help', label: 'Help', icon: CircleHelp},
 ];
 
 
@@ -23,7 +26,7 @@ const NAV_ITEMS = [
 
 // declares component as a function {activeTab, onTabChange,onLogout} - it is destructing the props object right in the function signature
 //
-function Sidebar({activeTab, onTabChange, onLogout}){
+function Sidebar({ activeTab, onTabChange, onLogout, onProfileSaved }) {
     const [mobileOpen, setMobileOpen] = useState(false);
 
     useEffect(() => {
@@ -81,7 +84,7 @@ function Sidebar({activeTab, onTabChange, onLogout}){
 
             {/* Sidebar — full viewport height on desktop; drawer on mobile */}
             <aside
-                className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[min(100%,18rem)] flex-col justify-between bg-slate-950 px-4 py-6 text-white shadow-2xl transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-72 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
+                className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[min(100%,18rem)] flex-col justify-between overflow-y-auto bg-slate-950 px-4 py-6 text-white shadow-2xl transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-72 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
                     mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
                 }`}
             >
@@ -131,7 +134,7 @@ function Sidebar({activeTab, onTabChange, onLogout}){
                     </ul>
 
                     <div className="mt-6 flex flex-col gap-3 border-t border-white/10 pt-5">
-                        <ProfileCard variant="compact" />
+                        <ProfileCard variant="sidebar" onProfileSaved={onProfileSaved} />
                         <button
                             type="button"
                             onClick={onLogout}
@@ -144,12 +147,33 @@ function Sidebar({activeTab, onTabChange, onLogout}){
                 </nav>
                 </div>
 
-                <p className="mt-auto px-3 pt-6 text-center text-[10px] font-medium uppercase tracking-[0.2em] text-white">
-                    Proudly created by
-                    <span className="mt-1.5 block text-xs font-semibold normal-case tracking-wide text-white">
-                        Sibonakaliso
-                    </span>
-                </p>
+                <div className="mt-auto px-3 pt-6 text-center">
+                    <p className="text-xs text-indigo-100/80">
+                        <a
+                            href="/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline underline-offset-4 transition-colors hover:text-white"
+                        >
+                            Privacy
+                        </a>
+                        <span className="mx-2">·</span>
+                        <a
+                            href="/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline underline-offset-4 transition-colors hover:text-white"
+                        >
+                            Terms
+                        </a>
+                    </p>
+                    <p className="mt-3 text-[10px] font-medium uppercase tracking-[0.2em] text-white">
+                        Proudly created by
+                        <span className="mt-1.5 block text-xs font-semibold normal-case tracking-wide text-white">
+                            Sibonakaliso
+                        </span>
+                    </p>
+                </div>
             </aside>
         </>
     );

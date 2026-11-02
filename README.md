@@ -1,16 +1,207 @@
-# React + Vite
+# SpendWise
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A personal expense tracker for recording spending, income, accounts, category budgets, and savings goals. Built with React and Supabase.
 
-Currently, two official plugins are available:
+**Created by [Sibonakaliso](https://github.com/Sibonakaliso10)**
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+---
 
-## React Compiler
+## Live demo
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+> Add your Vercel URL after deployment, for example:  
+> `https://spendwise.vercel.app`
 
-## Expanding the ESLint configuration
+---
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Features
+
+### Money tracking
+- **Overview** — period totals, remaining budget, balance, and charts
+- **Add Expense** — date, category, account, and amount (no future dates)
+- **Transactions** — search, export CSV, print, and delete
+- **Income** — streams plus logged payments when money arrives
+- **Accounts** — cash, bank, or mobile wallet with opening balance only (no card numbers)
+
+### Planning
+- **Budgets** — monthly category limits with optional rollover
+- **Savings goals** — targets and manual contributions
+- **Analytics** — spending trend, month comparison, and insight cards
+
+### Account
+- Email and password sign-up / sign-in
+- Forgot password and reset-password flow
+- Currency and budget reset day
+- Profile name and photo from the sidebar
+- In-app **Help** pane under Settings
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 19, Vite 8, React Router 7 |
+| Styling | Tailwind CSS v4 |
+| Charts | Recharts |
+| Icons | Lucide React |
+| Backend | Supabase (PostgreSQL, Auth, Storage, RLS) |
+| Testing | Vitest |
+| Deployment | Vercel |
+
+---
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org/) 20 or later
+- npm (included with Node.js)
+- A [Supabase](https://supabase.com) account (free tier works)
+
+---
+
+## Quick start
+
+```bash
+# 1. Open the project folder
+cd expense-tacker
+
+# 2. Install dependencies
+npm install
+
+# 3. Configure environment variables
+copy .env.example .env.local
+# Edit .env.local with your Supabase URL and anon key
+
+# 4. Set up the database (see docs/SETUP.md)
+# Run supabase/schema.sql, then income-tables.sql, then accounts.sql
+
+# 5. Start the development server
+npm run dev
+```
+
+Open **http://localhost:5173** in your browser.
+
+For detailed setup (Supabase, auth URLs, storage), see **[docs/SETUP.md](./docs/SETUP.md)**.
+
+## Documentation
+
+| Guide | Description |
+|---|---|
+| [docs/USER-GUIDE.md](./docs/USER-GUIDE.md) | How to use SpendWise day to day |
+| [docs/SETUP.md](./docs/SETUP.md) | Local development and Supabase configuration |
+
+In the app, open **Help** in the sidebar (directly under **Settings**).
+
+---
+
+## Environment variables
+
+Create a `.env.local` file in the project root:
+
+```env
+VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+```
+
+| Variable | Description |
+|---|---|
+| `VITE_SUPABASE_URL` | Your Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anonymous (public) API key |
+
+Get both values from **Supabase → Project Settings → API**.
+
+> Never commit `.env.local` to version control. Only `.env.example` is tracked.
+
+---
+
+## Available scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start Vite dev server at `http://localhost:5173` |
+| `npm run build` | Create production build in `dist/` |
+| `npm run preview` | Preview production build locally |
+| `npm run lint` | Run ESLint |
+| `npm test` | Run tests once |
+| `npm run test:watch` | Run tests in watch mode |
+
+---
+
+## Project structure
+
+```
+expense-tacker/
+├── docs/
+│   ├── SETUP.md              # Local + Supabase setup
+│   └── USER-GUIDE.md         # End-user guide
+├── public/
+├── src/
+│   ├── auth/                 # Session provider and route guards
+│   ├── components/           # UI: dashboard, forms, charts, help
+│   ├── content/              # In-app help topics
+│   ├── utils/                # Dates, passwords, budget period
+│   ├── App.jsx               # Routes
+│   └── supabaseClient.js     # Supabase client
+├── supabase/
+│   ├── schema.sql            # Core tables + RLS
+│   ├── income-tables.sql     # Income streams and entries
+│   ├── income-tables-fix.sql # Permission repair for income tables
+│   └── accounts.sql          # Manual accounts
+├── .env.example
+├── vercel.json
+└── package.json
+```
+
+---
+
+## Routes
+
+| Path | Description | Auth |
+|---|---|---|
+| `/` or `/login` | Sign in / sign up / forgot password | Public |
+| `/reset-password` | Set a new password from email link | Recovery |
+| `/privacy` | Privacy Policy | Public |
+| `/terms` | Terms of Service | Public |
+| `/dashboard` | Main app (all sidebar views) | Protected |
+
+---
+
+## Deployment (Vercel)
+
+1. Push the project to GitHub.
+2. Import the repo on [vercel.com](https://vercel.com).
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+4. Deploy.
+5. In **Supabase → Authentication → URL Configuration**, add:
+   - Site URL: `https://your-app.vercel.app`
+   - Redirect URL: `https://your-app.vercel.app/reset-password`
+
+`vercel.json` is already configured for SPA routing.
+
+---
+
+## Testing
+
+```bash
+npm test
+```
+
+---
+
+## Troubleshooting
+
+| Issue | Solution |
+|---|---|
+| App crashes on start | Confirm `.env.local` exists and variables start with `VITE_` |
+| Env vars not applying | Restart `npm run dev` after editing `.env.local` |
+| Cannot add an expense | Create an account on the **Accounts** page first |
+| Income tab fails to load | Run `supabase/income-tables.sql`, then `income-tables-fix.sql` if needed |
+| Data not saving | Confirm `schema.sql` ran and RLS policies are enabled |
+| Password reset link fails | Add `/reset-password` to Supabase redirect URLs |
+
+See **[docs/SETUP.md](./docs/SETUP.md)** for step-by-step configuration.
+
+---
+
+## License
+
+MIT © Sibonakaliso

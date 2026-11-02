@@ -6,7 +6,7 @@
 // {useMemo} - lets a component cache the results of a calculation
 // {useEffect} - things that need to happen after the screen has updated
 
-import { Component, Suspense, lazy, useState, useEffect, useMemo } from 'react';
+import { Component, Suspense, lazy, useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User } from 'lucide-react';
 import { formatCurrency } from './formatCurrency';
@@ -23,12 +23,14 @@ import MetricCards from './MetricCards';
 import AddExpenseForm from './AddExpenseForm';
 import TransactionTable from './TransactionTable';
 import ConfirmDialog from './ConfirmDialog';
+import LazyVisible from './LazyVisible';
 const ExpenseCharts = lazy(() => import('./ExpenseCharts'));
 const Budgets = lazy(() => import('./Budgets'));
 const Analytics = lazy(() => import('./Analytics'));
 const Settings = lazy(() => import('./Settings'));
-
-const MONTHLY_BUDGET = 2000;
+const HelpPanel = lazy(() => import('./HelpPanel'));
+const Income = lazy(() => import('./Income'));
+const Accounts = lazy(() => import('./Accounts'));
 
 function sortTransactionsNewestFirst(list) {
     return [...list].sort((a, b) => {
@@ -72,19 +74,25 @@ function Dashboard(){
     const { session } = useAuth();
 
     const [transactions, setTransactions] = useState([]);
+    const [incomeEntries, setIncomeEntries] = useState([]);
+    const [accounts, setAccounts] = useState([]);
     const [dataLoading, setDataLoading] = useState(true);
     const [dataError, setDataError] = useState('');
     const [activeTab, setActiveTab] = useState('overview');
     const [searchQuery, setSearchQuery] = useState('');
-    const [monthlyBudget, setMonthlyBudget] = useState(MONTHLY_BUDGET);
+    const [monthlyBudget, setMonthlyBudget] = useState(null);
     const [budgetResetDay, setBudgetResetDay] = useState(1);
     const [exporting, setExporting] = useState(false);
     const [profile, setProfile] = useState({ full_name: '', avatar_url: '' });
     const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [returnToIncomeAfterAccount, setReturnToIncomeAfterAccount] = useState(false);
+    const [budgetDraft, setBudgetDraft] = useState('');
+    const [savingBudget, setSavingBudget] = useState(false);
+    const [budgetSaveError, setBudgetSaveError] = useState('');
 
     const handlePrefsSaved = (prefs) => {
         if (prefs.currency) setCurrency(prefs.currency);
-        if (prefs.monthly_budget != null) setMonthlyBudget(prefs.monthly_budget);
+        if (prefs.monthly_budget != null) setMonthlyBudget(Number(prefs.monthly_budget));
         if (prefs.budget_reset_day != null) setBudgetResetDay(prefs.budget_reset_day);
     };
 
@@ -117,6 +125,34 @@ function Dashboard(){
 
         fetchTransaction();
 
+        const fetchIncomeEntries = async () => {
+            const { data, error } = await supabase
+                .from('income_entries')
+                .select('id, stream_id, account_id, amount, date')
+                .eq('user_id', session.user.id)
+                .order('date', { ascending: false });
+
+            if (!cancelled && !error) {
+                setIncomeEntries(data || []);
+            }
+        };
+
+        fetchIncomeEntries();
+
+        const fetchAccounts = async () => {
+            const { data, error } = await supabase
+                .from('accounts')
+                .select('id, name, type, opening_balance, created_at')
+                .eq('user_id', session.user.id)
+                .order('created_at', { ascending: true });
+
+            if (!cancelled && !error) {
+                setAccounts(data || []);
+            }
+        };
+
+        fetchAccounts();
+
         return () => { cancelled = true; };
     },[session])
 
@@ -130,9 +166,33 @@ function Dashboard(){
       [transactions, budgetResetDay]
     );
 
+    const periodIncomeEntries = useMemo(
+      () => filterTransactionsByBudgetPeriod(incomeEntries, budgetResetDay),
+      [incomeEntries, budgetResetDay]
+    );
+
     const periodLabel = useMemo(
       () => formatBudgetPeriodLabel(budgetResetDay),
       [budgetResetDay]
+    );
+
+    const allTimeExpenses = useMemo(
+      () => transactions.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      [transactions]
+    );
+
+    const allTimeIncome = useMemo(
+      () => incomeEntries.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      [incomeEntries]
+    );
+
+    const totalOpeningBalance = useMemo(
+      () =>
+        accounts.reduce(
+          (sum, account) => sum + Number(account.opening_balance || 0),
+          0
+        ),
+      [accounts]
     );
 
     // ------------------Derived Data-----------------
@@ -141,10 +201,38 @@ function Dashboard(){
           (sum, item) => sum + Number(item.amount || 0),
           0
         );
-        const balance = monthlyBudget - totalExpenses;
+        const totalIncome = periodIncomeEntries.reduce(
+          (sum, item) => sum + Number(item.amount || 0),
+          0
+        );
+        const remainingBudget =
+          monthlyBudget != null ? monthlyBudget - totalExpenses : null;
+        const balance =
+          accounts.length > 0
+            ? totalOpeningBalance + allTimeIncome - allTimeExpenses
+            : null;
+        const netPeriod = totalIncome - totalExpenses;
 
-        return { totalExpenses, monthlyBudget, balance };
-      }, [periodTransactions, monthlyBudget]);
+        return {
+          totalExpenses,
+          totalIncome,
+          monthlyBudget,
+          remainingBudget,
+          balance,
+          netPeriod,
+          totalOpeningBalance,
+          allTimeIncome,
+          allTimeExpenses,
+        };
+      }, [
+        periodTransactions,
+        periodIncomeEntries,
+        monthlyBudget,
+        accounts.length,
+        totalOpeningBalance,
+        allTimeIncome,
+        allTimeExpenses,
+      ]);
 
     useEffect(() => {
         if(!session) return;
@@ -164,6 +252,44 @@ function Dashboard(){
         loadPreferences();
 
     },[session])
+
+    useEffect(() => {
+        setBudgetDraft(monthlyBudget != null ? String(monthlyBudget) : '');
+    }, [monthlyBudget]);
+
+    const handleSaveMonthlyBudget = async () => {
+        if (!session) return;
+
+        const parsed = Number(budgetDraft);
+        if (budgetDraft === '' || Number.isNaN(parsed) || parsed <= 0) {
+            setBudgetSaveError('Enter a monthly budget greater than zero.');
+            return;
+        }
+
+        setSavingBudget(true);
+        setBudgetSaveError('');
+
+        const { error } = await supabase.from('user_preferences').upsert(
+            {
+                user_id: session.user.id,
+                currency,
+                budget_reset_day: budgetResetDay,
+                monthly_budget: parsed,
+            },
+            { onConflict: 'user_id' }
+        );
+
+        if (error) {
+            console.error('Failed saving monthly budget:', error);
+            setBudgetSaveError('Could not save monthly budget. Please try again.');
+        } else {
+            setMonthlyBudget(parsed);
+            setSuccessMessage(`Monthly budget set to ${formatCurrency(parsed, currency)}.`);
+            window.setTimeout(() => setSuccessMessage(''), 4000);
+        }
+
+        setSavingBudget(false);
+    };
 
     useEffect(() => {
         if (!session) return;
@@ -194,6 +320,16 @@ function Dashboard(){
             const inserted = payload.new;
             setTransactions((prev) => sortTransactionsNewestFirst([inserted, ...prev]));
           })
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'income_entries', filter: `user_id=eq.${session.user.id}` }, () => {
+            supabase
+              .from('income_entries')
+              .select('id, stream_id, account_id, amount, date')
+              .eq('user_id', session.user.id)
+              .order('date', { ascending: false })
+              .then(({ data }) => {
+                if (data) setIncomeEntries(data);
+              });
+          })
           .on('postgres_changes', { event: '*', schema: 'public', table: 'user_preferences', filter: `user_id=eq.${session.user.id}` }, (payload) => {
             const updatedPrefs = payload.new;
             if (updatedPrefs.currency) setCurrency(updatedPrefs.currency);
@@ -219,11 +355,15 @@ function Dashboard(){
         }
 
         setExporting(true);
+        const accountMap = Object.fromEntries(
+          accounts.map((account) => [account.id, account.name])
+        );
         const rows = [
-            ['Date', 'Category', 'Description', 'Amount'],
+            ['Date', 'Category', 'Account', 'Description', 'Amount'],
             ...transactions.map((tx) => [
                 tx.date,
                 tx.category,
+                accountMap[tx.account_id] || 'Unassigned',
                 tx.description,
                 tx.amount,
             ]),
@@ -241,7 +381,7 @@ function Dashboard(){
         setExporting(false);
     };
 
-const overBudget = metrics.balance < 0;
+const overBudget = metrics.monthlyBudget != null && metrics.remainingBudget < 0;
 
     const handleAddTransaction = async (newTransaction) => {
         setDataError('');
@@ -305,6 +445,31 @@ const overBudget = metrics.balance < 0;
         navigate('/login', {replace: true});
       };
 
+    const handleIncomeEntriesChange = useCallback((entries) => {
+        setIncomeEntries(
+          entries.map(({ id, stream_id, account_id, amount, date }) => ({
+            id,
+            stream_id,
+            account_id,
+            amount,
+            date,
+          }))
+        );
+    }, []);
+
+    const handleAccountsChange = useCallback((nextAccounts) => {
+        setAccounts(nextAccounts);
+    }, []);
+
+    const openAccountsForIncome = useCallback(() => {
+        setReturnToIncomeAfterAccount(true);
+        setActiveTab('accounts');
+    }, []);
+
+    const returnToIncome = useCallback(() => {
+        setReturnToIncomeAfterAccount(false);
+        setActiveTab('income');
+    }, []);
 
     if (!session) {
         return null;
@@ -323,7 +488,12 @@ const overBudget = metrics.balance < 0;
 
       return (
         <div className='flex min-h-screen flex-col bg-linear-to-br from-sky-100 via-slate-200 to-slate-700 text-slate-900 lg:flex-row lg:items-stretch'>
-          <Sidebar activeTab = {activeTab} onTabChange={setActiveTab} onLogout= {handleLogout}/>
+          <Sidebar
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            onLogout={handleLogout}
+            onProfileSaved={(nextProfile) => setProfile(nextProfile)}
+          />
           <main
             id="main-content"
             className='min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:px-8 lg:pb-8'
@@ -358,7 +528,7 @@ const overBudget = metrics.balance < 0;
                 >
                   + Add New Expense
                 </button>
-                {(activeTab === 'overview' || activeTab === 'transactions') && (
+                {activeTab === 'transactions' && (
                   <button
                     type="button"
                     onClick={handleExportCsv}
@@ -402,6 +572,43 @@ const overBudget = metrics.balance < 0;
                     <div className="w-full xl:w-[90%]">
                       <div className="grid gap-6">
                         <div className="dashboard-panel">
+                          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                            <div>
+                              <h2 className="panel-title">Monthly budget</h2>
+                              <p className="panel-subtitle mt-1">
+                                Set your spending limit for {periodLabel}.
+                              </p>
+                            </div>
+                            <div className="flex w-full flex-col gap-2 sm:max-w-md sm:flex-row sm:items-center">
+                              <input
+                                id="overview-monthly-budget"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={budgetDraft}
+                                onChange={(event) => {
+                                  setBudgetDraft(event.target.value);
+                                  setBudgetSaveError('');
+                                }}
+                                placeholder="Enter amount"
+                                className="input-field w-full"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleSaveMonthlyBudget}
+                                disabled={savingBudget}
+                                className="btn-primary w-full shrink-0 px-5 py-3 sm:w-auto"
+                              >
+                                {savingBudget ? 'Saving...' : 'Set Budget'}
+                              </button>
+                            </div>
+                          </div>
+                          {budgetSaveError && (
+                            <p role="alert" className="mt-3 text-sm text-rose-300">{budgetSaveError}</p>
+                          )}
+                        </div>
+
+                        <div className="dashboard-panel">
                           <MetricCards
                             metrics={metrics}
                             currency={currency}
@@ -411,13 +618,15 @@ const overBudget = metrics.balance < 0;
                         </div>
 
                         <div className="dashboard-panel">
-                          <Suspense fallback={<p className="panel-muted">Loading charts…</p>}>
-                            <ExpenseCharts
-                              transactions={periodTransactions}
-                              currency={currency}
-                              periodLabel={periodLabel}
-                            />
-                          </Suspense>
+                          <LazyVisible placeholder={<p className="panel-muted">Loading charts…</p>}>
+                            <Suspense fallback={<p className="panel-muted">Loading charts…</p>}>
+                              <ExpenseCharts
+                                transactions={periodTransactions}
+                                currency={currency}
+                                periodLabel={periodLabel}
+                              />
+                            </Suspense>
+                          </LazyVisible>
                         </div>
                       </div>
                     </div>
@@ -430,6 +639,11 @@ const overBudget = metrics.balance < 0;
                   onAddTransaction={handleAddTransaction}
                   onCancel={() => setActiveTab('overview')}
                   currency={currency}
+                  accounts={accounts}
+                  onManageAccounts={() => {
+                    setReturnToIncomeAfterAccount(false);
+                    setActiveTab('accounts');
+                  }}
                 />
                 </div>
             )}
@@ -439,8 +653,60 @@ const overBudget = metrics.balance < 0;
                   transactions={filteredTransactions} 
                   onDeleteTransaction={requestDeleteTransaction}
                   currency={currency}
+                  accounts={accounts}
                   emptyMessage={searchQuery ? 'No matching transactions found.' : 'No transactions yet. Add one to get started.'}
                 />
+            )}
+
+            {activeTab === 'income' && (
+                <div className="grid gap-6">
+                  <div className="dashboard-panel">
+                    <h2 className="panel-title">Income</h2>
+                    <p className="panel-subtitle mt-2">
+                      Manage income streams and log payments when they arrive — tracked separately from expenses.
+                    </p>
+                    <div className="mt-6">
+                      <ErrorBoundary fallback="Could not load income. Please reload.">
+                        <Suspense fallback={<div className="dashboard-panel-inner panel-muted">Loading income…</div>}>
+                          <Income
+                            userId={session.user.id}
+                            currency={currency}
+                            accounts={accounts}
+                            onEntriesChange={handleIncomeEntriesChange}
+                            onManageAccounts={openAccountsForIncome}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  </div>
+                </div>
+            )}
+
+            {activeTab === 'accounts' && (
+                <div className="grid gap-6">
+                  <div className="dashboard-panel">
+                    <h2 className="panel-title">Accounts</h2>
+                    <p className="panel-subtitle mt-2">
+                      Add accounts manually and track where income arrives and expenses are paid from.
+                    </p>
+                    <div className="mt-6">
+                      <ErrorBoundary fallback="Could not load accounts. Please reload.">
+                        <Suspense fallback={<div className="dashboard-panel-inner panel-muted">Loading accounts…</div>}>
+                          <Accounts
+                            userId={session.user.id}
+                            accounts={accounts}
+                            transactions={transactions}
+                            incomeEntries={incomeEntries}
+                            currency={currency}
+                            onAccountsChange={handleAccountsChange}
+                            showReturnToIncome={returnToIncomeAfterAccount}
+                            onReturnToIncome={returnToIncome}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  </div>
+                </div>
             )}
 
              {activeTab === 'budgets' && (
@@ -484,16 +750,31 @@ const overBudget = metrics.balance < 0;
                 <div className="grid gap-6">
                   <div className="dashboard-panel">
                     <h2 className="panel-title">Settings</h2>
-                    <p className="panel-subtitle mt-2">Manage preferences, account details, and logout options.</p>
+                    <p className="panel-subtitle mt-2">Manage preferences and account security.</p>
                     <div className="mt-6">
                       <ErrorBoundary fallback="Could not load settings. Please reload.">
                         <Suspense fallback={<div className="dashboard-panel-inner panel-muted">Loading settings…</div>}>
                           <Settings
                             userId={session.user.id}
-                            onLogout={handleLogout}
-                            currency={currency}
+                            monthlyBudget={monthlyBudget}
                             onPrefsSaved={handlePrefsSaved}
                           />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  </div>
+                </div>
+            )}
+
+            {activeTab === 'help' && (
+                <div className="grid gap-6">
+                  <div className="dashboard-panel">
+                    <h2 className="panel-title">Help</h2>
+                    <p className="panel-subtitle mt-2">Guides and answers for using SpendWise.</p>
+                    <div className="mt-6">
+                      <ErrorBoundary fallback="Could not load help. Please reload.">
+                        <Suspense fallback={<div className="dashboard-panel-inner panel-muted">Loading help…</div>}>
+                          <HelpPanel />
                         </Suspense>
                       </ErrorBoundary>
                     </div>

@@ -15,6 +15,7 @@ import {
   filterTransactionsByBudgetPeriod,
   formatBudgetPeriodLabel,
 } from '../utils/budgetPeriod';
+import { getTodayDateInputValue } from '../utils/dateUtils';
 import EmptyState from './EmptyState';
 import ConfirmDialog from './ConfirmDialog';
 
@@ -664,7 +665,8 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
               name="target_date" 
               type="date" 
               value={goalForm.target_date} 
-              onChange={handleGoalFormChange} 
+              onChange={handleGoalFormChange}
+              min={getTodayDateInputValue()}
               className="input-field"
             /> 
           </div> 

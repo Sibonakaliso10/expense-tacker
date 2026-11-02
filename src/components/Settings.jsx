@@ -9,10 +9,9 @@
 //   onPrefsSaved - the handler called when preferences are saved
 
 import { useState, useEffect } from 'react';
-import { DollarSign, CalendarClock, Lock, LogOut, Eye, EyeOff } from 'lucide-react';
+import { DollarSign, CalendarClock, Lock, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { formatCurrency } from './formatCurrency';
-import ProfileCard from './ProfileCard';
+import { validatePassword, PASSWORD_REQUIREMENTS_MESSAGE } from '../utils/passwordValidation';
 
 const inputClasses = 'input-field input-field-icon';
 
@@ -23,16 +22,14 @@ function normalizePrefs(data) {
   return {
     currency: data.currency || 'ZAR',
     budget_reset_day: Number(data.budget_reset_day) || 1,
-    monthly_budget: Number(data.monthly_budget) || 2000,
   };
 }
 
-function Settings({ userId, onLogout, onPrefsSaved }) {
+function Settings({ userId, monthlyBudget, onPrefsSaved }) {
   // ---- Preferences state ----
   const [prefs, setPrefs] = useState({
     currency: 'ZAR',
     budget_reset_day: 1,
-    monthly_budget: 2000,
   });
   const [loadingPrefs, setLoadingPrefs] = useState(true);
   const [savingPrefs, setSavingPrefs] = useState(false);
@@ -57,17 +54,13 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
 
       const { data, error: fetchError } = await supabase
         .from('user_preferences')
-        .select('currency, budget_reset_day, monthly_budget')
+        .select('currency, budget_reset_day')
         .eq('user_id', userId)
         .maybeSingle();
 
       if (fetchError) {
         console.error('Failed loading preferences:', fetchError);
-        setPrefsError(
-          fetchError.message?.includes('monthly_budget')
-            ? 'Could not load preferences. The monthly_budget column may be missing in Supabase.'
-            : 'Could not load preferences.'
-        );
+        setPrefsError('Could not load preferences.');
       } else if (data) {
         setPrefs((prev) => ({
           ...prev,
@@ -84,7 +77,7 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
     const { name, value } = event.target;
     setPrefs((prev) => ({
       ...prev,
-      [name]: name === 'budget_reset_day' || name === 'monthly_budget'
+      [name]: name === 'budget_reset_day'
         ? Number(value)
         : value,
     }));
@@ -98,7 +91,6 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
       setPrefsError('Budget reset day must be between 1 and 28.');
       return;
     }
-
     setSavingPrefs(true);
     setPrefsError('');
     setPrefsSaved(false);
@@ -110,7 +102,7 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
           user_id: userId,
           currency: prefs.currency,
           budget_reset_day: prefs.budget_reset_day,
-          monthly_budget: prefs.monthly_budget,
+          monthly_budget: monthlyBudget,
         },
         { onConflict: 'user_id' }
       );
@@ -135,8 +127,9 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
   const handlePasswordSubmit = async (event) => {
     event.preventDefault();
 
-    if (!passwordForm.newPassword || passwordForm.newPassword.length < 6) {
-      setPasswordError('Password must be at least 6 characters.');
+    const passwordCheck = validatePassword(passwordForm.newPassword);
+    if (!passwordCheck.valid) {
+      setPasswordError(passwordCheck.message);
       return;
     }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
@@ -164,9 +157,6 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
 
   return (
     <div className="space-y-6">
-      {/* Profile - full edit form, reused as-is from Phase 2 */}
-      <ProfileCard variant="full" />
-
       {/* Preferences */}
       <div className="dashboard-panel max-w-md w-full h-auto">
         <h2 className="panel-title mb-5">Preferences</h2>
@@ -185,7 +175,6 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
             <div className="flex flex-wrap gap-2">
               <span className="rounded-full bg-slate-700/60 px-3 py-1 text-white ring-1 ring-slate-600/50">Currency: {prefs.currency}</span>
               <span className="rounded-full bg-slate-700/60 px-3 py-1 text-white ring-1 ring-slate-600/50">Budget reset day: {prefs.budget_reset_day}</span>
-              <span className="rounded-full bg-slate-700/60 px-3 py-1 text-white ring-1 ring-slate-600/50">Monthly budget: {formatCurrency(prefs.monthly_budget, prefs.currency)}</span>
             </div>
           </div>
         )}
@@ -238,24 +227,6 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="monthly_budget" className="form-label">
-                Monthly Budget
-              </label>
-              <div className="relative">
-                <input
-                  id="monthly_budget"
-                  name="monthly_budget"
-                  type="number"
-                  min="0"
-                  value={prefs.monthly_budget}
-                  onChange={handlePrefsChange}
-                  placeholder="e.g. 2000"
-                  className="input-field"
-                />
-              </div>
-            </div>
-
             {prefsSaved && <p className="text-sm text-emerald-600">Preferences saved.</p>}
 
             <button
@@ -284,7 +255,7 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
 
         <form onSubmit={handlePasswordSubmit} className="space-y-4">
           <div>
-            <label htmlFor="newPassword" className="mb-1 block text-sm font-medium  text-white text-slate-400">
+            <label htmlFor="newPassword" className="mb-1 block text-sm font-medium text-white">
               New Password
             </label>
             <div className="relative">
@@ -295,9 +266,10 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
                 type={showNewPassword ? 'text' : 'password'}
                 value={passwordForm.newPassword}
                 onChange={handlePasswordChange}
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 className={inputClasses}
               />
+              <p className="mt-1 text-xs text-white">{PASSWORD_REQUIREMENTS_MESSAGE}</p>
               <button
                 type="button"
                 onClick={() => setShowNewPassword((s) => !s)}
@@ -310,7 +282,7 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
           </div>
 
           <div>
-            <label htmlFor="confirmPassword" className="mb-1 block text-sm font-medium text-white text-slate-400">
+            <label htmlFor="confirmPassword" className="mb-1 block text-sm font-medium text-white">
               Confirm New Password
             </label>
             <div className="relative">
@@ -335,23 +307,14 @@ function Settings({ userId, onLogout, onPrefsSaved }) {
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={changingPassword}
-            className="btn-primary w-full"
-          >
-            {changingPassword ? 'Updating...' : 'Change Password'}
-          </button>
-        </form>
-
         <button
-          type="button"
-          onClick={onLogout}
-          className="btn-ghost-danger mt-4"
+          type="submit"
+          disabled={changingPassword}
+          className="btn-primary w-full"
         >
-          <LogOut className="h-4 w-4" />
-          Sign Out
+          {changingPassword ? 'Updating...' : 'Change Password'}
         </button>
+        </form>
       </div>
     </div>
   );

@@ -18,8 +18,17 @@ const CATEGORY_STYLES = {
     Other: 'bg-slate-500/15 text-slate-300 ring-1 ring-slate-400/30',
 };
 
-function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', emptyMessage}){
+function TransactionTable({
+    transactions,
+    onDeleteTransaction,
+    currency = 'ZAR',
+    emptyMessage,
+    accounts = [],
+}){
     const [showPreview, setShowPreview] = useState(false);
+    const accountMap = Object.fromEntries(
+        accounts.map((account) => [account.id, account.name])
+    );
 
     useEffect(() => {
         if (!showPreview) return undefined;
@@ -86,6 +95,7 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
                     <tr className='bg-slate-700/40 text-xs uppercase tracking-wider text-white'>
                         <th scope="col" className='px-6 py-3.5 font-medium'>Date</th>
                         <th scope="col" className='px-6 py-3.5 font-medium'>Category</th>
+                        <th scope="col" className='px-6 py-3.5 font-medium'>Account</th>
                         <th scope="col" className='px-6 py-3.5 font-medium'>Description</th>
                         <th scope="col" className='px-6 py-3.5 font-medium'>Amount</th>
                         <th scope="col" className='px-6 py-3.5 font-medium text-right'>Actions</th>
@@ -107,6 +117,9 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
                         className={`inline-flex rounded-md px-2.5 py-1 text-xs font-medium transition-transform duration-200 group-hover:scale-[1.02] ${CATEGORY_STYLES[transaction.category]|| CATEGORY_STYLES.Other}`}
                         >{transaction.category}</span></td>
 
+                          <td className="px-6 py-3.5 text-slate-300">
+                            {accountMap[transaction.account_id] || 'Unassigned'}
+                          </td>
                           <td className="px-6 py-3.5 text-slate-200 transition-colors duration-200 group-hover:text-white">{transaction.description}</td>
                         <td className="px-6 py-3.5 font-semibold tabular-nums text-rose-400 transition-colors duration-200 group-hover:text-rose-300">
                             {formatCurrency(transaction.amount, currency)}
@@ -115,7 +128,7 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
                             <button type="button"
                             onClick={() => onDeleteTransaction(transaction.id)}
                             aria-label={`Delete ${transaction.description || 'transaction'}`}
-                            className='rounded-lg p-2 text-slate-400 text-white opacity-70 transition-all duration-200 hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100 group-hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50'>
+                            className='rounded-lg p-2 text-white opacity-70 transition-all duration-200 hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100 group-hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50'>
                                 <Trash2 className="h-4 w-4"/>
                             </button>
                         </td>
@@ -129,7 +142,7 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
 
         {showPreview && (
           <div
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm no-print-chrome"
+            className="fixed inset-0 z-100 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm no-print-chrome"
             role="dialog"
             aria-modal="true"
             aria-labelledby="print-preview-title"
@@ -172,6 +185,7 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
                         <tr className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-600">
                           <th className="px-3 py-2.5 font-medium">Date</th>
                           <th className="px-3 py-2.5 font-medium">Category</th>
+                          <th className="px-3 py-2.5 font-medium">Account</th>
                           <th className="px-3 py-2.5 font-medium">Description</th>
                           <th className="px-3 py-2.5 font-medium text-right">Amount</th>
                         </tr>
@@ -181,6 +195,9 @@ function TransactionTable({transactions, onDeleteTransaction, currency = 'ZAR', 
                           <tr key={`preview-${transaction.id}`}>
                             <td className="px-3 py-2.5 text-slate-600">{transaction.date}</td>
                             <td className="px-3 py-2.5 text-slate-700">{transaction.category}</td>
+                            <td className="px-3 py-2.5 text-slate-700">
+                              {accountMap[transaction.account_id] || 'Unassigned'}
+                            </td>
                             <td className="px-3 py-2.5 text-slate-800">{transaction.description}</td>
                             <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
                               {formatCurrency(transaction.amount, currency)}

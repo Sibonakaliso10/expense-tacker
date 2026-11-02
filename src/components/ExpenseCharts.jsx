@@ -46,7 +46,7 @@ function useChartData(transactions) {
 
 function EmptyChartMessage({ periodLabel }) {
   return (
-    <div className="flex h-[260px] items-center justify-center px-4 text-center">
+    <div className="flex h-60 items-center justify-center px-4 text-center">
       <p className="text-sm text-white/70">
         No expenses this period{periodLabel ? ` (${periodLabel})` : ''}.
         Add a transaction to see charts.

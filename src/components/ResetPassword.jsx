@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Wallet, Eye, EyeOff } from 'lucide-react';
+import { Wallet, Eye, EyeOff, Lock } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { AuthLoader } from '../auth/AuthProvider';
+import { validatePassword } from '../utils/passwordValidation';
 
 function ResetPassword() {
   const [checking, setChecking] = useState(true);
@@ -65,8 +66,9 @@ function ResetPassword() {
     event.preventDefault();
     setError('');
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    const passwordCheck = validatePassword(password);
+    if (!passwordCheck.valid) {
+      setError(passwordCheck.message);
       return;
     }
     if (password !== confirmPassword) {
@@ -138,7 +140,7 @@ function ResetPassword() {
                     New password
                   </label>
                   <div className="relative flex items-center">
-                    <i className="fa-solid fa-lock absolute left-3 text-gray-400" />
+                    <Lock className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" aria-hidden="true" />
                     <input
                       type={showPassword ? 'text' : 'password'}
                       id="new-password"
@@ -149,7 +151,7 @@ function ResetPassword() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
-                      minLength={6}
+                      minLength={8}
                     />
                     <button
                       type="button"
@@ -160,6 +162,9 @@ function ResetPassword() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+                  <p className="mt-1 text-xs text-black">
+                    Min 8 characters with a letter, number &amp; special character.
+                  </p>
                 </div>
 
                 <div className="flex flex-col space-y-1">
@@ -167,7 +172,7 @@ function ResetPassword() {
                     Confirm password
                   </label>
                   <div className="relative flex items-center">
-                    <i className="fa-solid fa-lock absolute left-3 text-gray-400" />
+                    <Lock className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" aria-hidden="true" />
                     <input
                       type={showConfirmPassword ? 'text' : 'password'}
                       id="confirm-password"

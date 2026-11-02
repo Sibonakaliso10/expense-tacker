@@ -11,7 +11,7 @@ const inputClasses = 'input-field input-field-icon';
   // ProfileCard component passes a prop called "variant" to determine how it should render. 
   // It can either render a compact version (small avatar + name) or a full version (edit form). 
   // The default variant is "full".
-function ProfileCard({ variant = 'full' }) {
+function ProfileCard({ variant = 'full', onProfileSaved }) {
   const [userId, setUserId] = useState(null);
 
   // profile – what's actually saved in the database (name + avatar)
@@ -121,7 +121,11 @@ function ProfileCard({ variant = 'full' }) {
       setError('Avatar uploaded, but saving it failed. Please try again.');
     } // If the upsert was successful, update the profile state with the new avatar URL
     else {
-      setProfile((prev) => ({ ...prev, avatar_url: newAvatarUrl }));
+      const nextProfile = { ...profile, avatar_url: newAvatarUrl };
+      setProfile(nextProfile);
+      if (typeof onProfileSaved === 'function') {
+        onProfileSaved(nextProfile);
+      }
     }
     setUploading(false);
   };
@@ -144,14 +148,18 @@ function ProfileCard({ variant = 'full' }) {
       setError('Could not save profile. Please try again.');
     } // If the upsert was successful, update the profile state with the new full_name
     else {
-      setProfile((prev) => ({ ...prev, full_name: formData.full_name }));
+      const nextProfile = { ...profile, full_name: formData.full_name };
+      setProfile(nextProfile);
+      if (typeof onProfileSaved === 'function') {
+        onProfileSaved(nextProfile);
+      }
     }
     // Set saving state back to false after the save operation is complete
     setSaving(false);
   };
 // Render the component based on the current state and variant
   if (loading) {
-    if (variant === 'compact') return null;
+    if (variant === 'compact' || variant === 'sidebar') return null;
     return (
       <div className="dashboard-panel max-w-md w-full h-auto">
         <p className="panel-muted">Loading profile...</p>
@@ -160,6 +168,75 @@ function ProfileCard({ variant = 'full' }) {
   }
 
  
+  if (variant === 'sidebar') {
+    return (
+      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-white/80">
+          Your Account
+        </p>
+
+        {error && (
+          <p role="alert" className="mb-3 rounded-lg bg-rose-500/20 px-3 py-2 text-xs text-rose-200">
+            {error}
+          </p>
+        )}
+
+        <div className="mb-4 flex items-center gap-3">
+          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-slate-800 flex items-center justify-center ring-1 ring-white/10">
+            {profile.avatar_url ? (
+              <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <User className="h-5 w-5 text-slate-300" />
+            )}
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-slate-900/50 px-2.5 py-1.5 text-xs font-medium text-indigo-100 hover:border-indigo-400/40 hover:text-white">
+            {uploading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Camera className="h-3.5 w-3.5" />
+            )}
+            {uploading ? 'Uploading...' : 'Change photo'}
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleAvatarUpload}
+              disabled={uploading}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label htmlFor="sidebar_full_name" className="mb-1 block text-xs font-medium text-white">
+              Full Name
+            </label>
+            <div className="relative">
+              <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                id="sidebar_full_name"
+                name="full_name"
+                type="text"
+                value={formData.full_name}
+                onChange={handleChange}
+                placeholder="Enter your full name"
+                className="w-full rounded-lg border border-white/15 bg-slate-900/60 py-2 pl-10 pr-3 text-sm text-white placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+          >
+            {saving ? 'Saving...' : 'Save Profile'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   if (variant === 'compact') {
     return (
       <div className="flex items-center gap-3 px-2 py-3">
