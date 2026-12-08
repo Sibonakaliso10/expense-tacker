@@ -1,223 +1,233 @@
-import { useState } from 'react';
-import { Tag, FileText, Landmark } from 'lucide-react'
+import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { CATEGORY_OPTIONS } from '../constants';
 import { getTodayDateInputValue } from '../utils/dateUtils';
+import { DateInput, Field, MoneyInput, Select, TextInput } from './ui';
 
-const OTHER_CATEGORY = 'Other';
-const INITIAL_FORM_STATE = {
-    date: '',
-    category: CATEGORY_OPTIONS[0],
+function createInitialFormState(accounts, lastUsedAccountId) {
+    const accountId = accounts.some((account) => account.id === lastUsedAccountId)
+        ? lastUsedAccountId
+        : accounts[0]?.id || '';
+
+    return {
+    date: getTodayDateInputValue(),
+    category: '',
     description: '',
     amount: '',
-    account_id: '',
+    account_id: accountId,
 };
-
-const inputClasses = 'input-field input-field-icon';
+}
 
 function AddExpenseForm({
+    currency = 'SZL',
     onAddTransaction,
     onCancel,
-    currency = 'ZAR',
     accounts = [],
     onManageAccounts,
+    lastUsedAccountId,
 }) {
-    const [formData, setFormData] = useState(INITIAL_FORM_STATE);
-    const [error, setError] = useState('');
+    const [formData, setFormData] = useState(() =>
+        createInitialFormState(accounts, lastUsedAccountId)
+    );
+    const [errors, setErrors] = useState({});
+    const [submitError, setSubmitError] = useState('');
+    const [saving, setSaving] = useState(false);
     const today = getTodayDateInputValue();
-    const isOtherCategory = formData.category === OTHER_CATEGORY;
+    const selectedAccountId = accounts.some((account) => account.id === formData.account_id)
+        ? formData.account_id
+        : accounts.some((account) => account.id === lastUsedAccountId)
+          ? lastUsedAccountId
+          : accounts[0]?.id || '';
+    const dateLabel = formData.date
+        ? new Intl.DateTimeFormat('en-GB', {
+            day: 'numeric',
+            month: 'short',
+        }).format(new Date(`${formData.date}T12:00:00`))
+        : '';
+    const dateHint = formData.date === today
+        ? `Today, ${dateLabel}`
+        : dateLabel;
+
+    useEffect(() => {
+        const handleKeyDown = (event) => {
+            if (event.key === 'Escape' && !saving) onCancel();
+        };
+
+        document.addEventListener('keydown', handleKeyDown);
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            document.body.style.overflow = '';
+        };
+    }, [onCancel, saving]);
 
     const handleChange = (event) => {
         const { name, value } = event.target;
-        setFormData((prev) => {
-            const next = { ...prev, [name]: value };
-            if (name === 'category' && value !== OTHER_CATEGORY) {
-                next.description = '';
-            }
-            return next;
-        });
+        setFormData((previous) => ({ ...previous, [name]: value }));
+        setErrors((previous) => ({ ...previous, [name]: '' }));
+        setSubmitError('');
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        const nextErrors = {};
+        const amount = Number(formData.amount);
 
-        if (!formData.date || !formData.amount) {
-            setError('Please fill in date and amount.');
-            return;
+        if (!formData.amount || !Number.isFinite(amount) || amount <= 0) {
+            nextErrors.amount = 'Enter an amount greater than zero.';
         }
-
-        if (!formData.account_id) {
-            setError('Select the account used for this expense.');
-            return;
+        if (!formData.category) {
+            nextErrors.category = 'Choose a category.';
         }
-
-        if (isOtherCategory && !formData.description.trim()) {
-            setError('Please add a description for the Other category.');
-            return;
+        if (!selectedAccountId) {
+            nextErrors.account_id = 'Choose the account used for this expense.';
         }
-
+        if (!formData.date) {
+            nextErrors.date = 'Choose a date.';
+        }
         if (formData.date > today) {
-            setError('Expense date cannot be in the future.');
+            nextErrors.date = 'Expense date cannot be in the future.';
+        }
+        if (Object.keys(nextErrors).length > 0) {
+            setErrors(nextErrors);
             return;
         }
 
-        const parsedAmount = parseFloat(formData.amount);
-        if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
-            setError('Amount must be a positive number.');
-            return;
-        }
-
+        setSaving(true);
+        setErrors({});
+        setSubmitError('');
         try {
             await onAddTransaction({
                 date: formData.date,
                 category: formData.category,
-                description: isOtherCategory ? formData.description.trim() : formData.category,
-                amount: parsedAmount,
-                account_id: formData.account_id,
+                description: formData.description.trim(),
+                amount,
+                account_id: selectedAccountId,
             });
 
-            setFormData(INITIAL_FORM_STATE);
-            setError('');
         } catch (err) {
             console.error('Failed adding transaction:', err);
-            setError('Failed to add transaction. Please try again.');
+            setSubmitError('Could not save the expense. Please try again.');
+        } finally {
+            setSaving(false);
         }
     }
 
     return (
-        <>
-            <div className='dashboard-panel w-full h-auto'>
-                <h2 className='panel-title mb-5'>Add Expense</h2>
+        <div
+            className="expense-form-backdrop"
+            role="presentation"
+            onClick={() => !saving && onCancel()}
+        >
+            <section
+                className="expense-form-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="expense-form-title"
+                onClick={(event) => event.stopPropagation()}
+            >
+                <h2 id="expense-form-title" className="panel-title">Add expense</h2>
 
-                {error && <p role='alert' className='mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600'>
-                    {error}</p>}
+                {submitError && (
+                    <p className="expense-form-error" role="alert">{submitError}</p>
+                )}
 
-                <form onSubmit={handleSubmit} className='space-y-4'>
-                    {accounts.length === 0 && (
-                        <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-white">
-                            <p>Add a manual account before recording an expense. No card number or bank login is needed.</p>
-                            <button
-                                type="button"
-                                onClick={onManageAccounts}
-                                className="mt-3 font-semibold text-amber-200 hover:text-white hover:underline"
-                            >
-                                Go to Accounts
-                            </button>
-                        </div>
-                    )}
-
-                    <div>
-                        <label htmlFor="expense_account" className="form-label">
-                            Paid from
-                        </label>
-                        <div className="relative">
-                            <Landmark className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                            <select
-                                id="expense_account"
-                                name="account_id"
-                                value={formData.account_id}
-                                onChange={handleChange}
-                                className={`${inputClasses} appearance-none`}
-                                required
-                                disabled={accounts.length === 0}
-                            >
-                                <option value="">Select account</option>
-                                {accounts.map((account) => (
-                                    <option key={account.id} value={account.id}>
-                                        {account.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
+                {accounts.length === 0 && (
+                    <div className="expense-form-account-notice">
+                        <p>Add an account before recording an expense.</p>
+                        <button type="button" onClick={onManageAccounts} className="overview-text-link">
+                            Go to Accounts
+                        </button>
                     </div>
+                )}
 
-                    <div>
-                        <label htmlFor="date" className='form-label'>
-                            Date
-                        </label>
-                        <div>
-                            <input
-                                id="date"
-                                name="date"
-                                type="date"
-                                value={formData.date}
-                                onChange={handleChange}
-                                max={today}
-                                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 focus:outline-none text-sm"
-                            />
-                        </div>
-                    </div>
+                <form onSubmit={handleSubmit} className="expense-form-fields" noValidate>
+                    <Field label="Amount" id="expense-amount" error={errors.amount}>
+                        <MoneyInput
+                            currency={currency}
+                            id="expense-amount"
+                            name="amount"
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            placeholder="0.00"
+                            value={formData.amount}
+                            onChange={handleChange}
+                            autoFocus
+                            required
+                        />
+                    </Field>
 
-
-                    <div>
-                        <label htmlFor="category" className='form-label'>
-                            Category</label>
-                        <div className='relative'>
-                            <Tag className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                            <select id="category"
+                    <Field label="Category" id="expense-category" error={errors.category}>
+                        <div className="expense-form-select-wrap">
+                            <Select
+                                id="expense-category"
                                 name="category"
                                 value={formData.category}
                                 onChange={handleChange}
-                                className={`${inputClasses} appearance-none`}>
-
+                                required
+                            >
+                                <option value="">Choose a category</option>
                                 {CATEGORY_OPTIONS.map((option) => (
                                     <option key={option} value={option}>{option}</option>
                                 ))}
-                            </select>
+                            </Select>
+                            <ChevronDown aria-hidden="true" />
                         </div>
-                    </div>
+                    </Field>
 
-
-                    {isOtherCategory && (
-                        <div>
-                            <label htmlFor="description" className='form-label'>
-                                Description</label>
-                            <div className='relative'>
-                                <FileText className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                                <input id="description"
-                                    name="description"
-                                    type="text"
-                                    value={formData.description}
-                                    onChange={handleChange}
-                                    placeholder="e.g. Custom expense details"
-                                    className={inputClasses} />
-                            </div>
-                        </div>
-                    )}
-
-                    <div>
-                        <label htmlFor="amount" className='form-label' >
-                            Amount ({currency})</label>
-                        <div className='relative'>
-                            <input id="amount"
-                                name="amount"
-                                type="number"
-                                step="0.10"
-                                min="0"
-                                placeholder="0.00"
-                                value={formData.amount}
+                    <Field label="Paid from" id="expense-account" error={errors.account_id}>
+                        <div className="expense-form-select-wrap">
+                            <Select
+                                id="expense-account"
+                                name="account_id"
+                                value={selectedAccountId}
                                 onChange={handleChange}
-                                className="input-field" />
+                                required
+                                disabled={accounts.length === 0}
+                            >
+                                <option value="">Choose an account</option>
+                                {accounts.map((account) => (
+                                    <option key={account.id} value={account.id}>{account.name}</option>
+                                ))}
+                            </Select>
+                            <ChevronDown aria-hidden="true" />
                         </div>
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <button
-                            type="submit"
-                            disabled={accounts.length === 0}
-                            className="btn-primary w-full"
-                        >
-                            Add Transaction
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onCancel}
-                            className="btn-secondary w-full"
-                        >
+                    </Field>
+
+                    <Field label="Date" id="expense-date" hint={dateHint} error={errors.date}>
+                        <DateInput
+                            id="expense-date"
+                            name="date"
+                            value={formData.date}
+                            onChange={handleChange}
+                            max={today}
+                            required
+                        />
+                    </Field>
+
+                    <Field label="Note (optional)" id="expense-note">
+                        <TextInput
+                            id="expense-note"
+                            name="description"
+                            type="text"
+                            value={formData.description}
+                            onChange={handleChange}
+                            placeholder="e.g. Shoprite"
+                        />
+                    </Field>
+
+                    <div className="expense-form-actions">
+                        <button type="button" onClick={onCancel} className="btn-secondary">
                             Cancel
+                        </button>
+                        <button type="submit" disabled={saving || accounts.length === 0} className="btn-primary">
+                            {saving ? 'Saving…' : 'Save expense'}
                         </button>
                     </div>
                 </form>
-            </div>
-        </>
+            </section>
+        </div>
     );
 
 }

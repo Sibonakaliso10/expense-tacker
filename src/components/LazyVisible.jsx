@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 // heavy children until the placeholder scrolls near the viewport.
 function LazyVisible({ children, placeholder = null, rootMargin = '200px' }) {
   const containerRef = useRef(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
     if (visible) return;
@@ -13,7 +13,6 @@ function LazyVisible({ children, placeholder = null, rootMargin = '200px' }) {
     if (!node) return;
 
     if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
       return;
     }
 

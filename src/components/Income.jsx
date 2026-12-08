@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trash2, Pencil } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { formatCurrency } from './formatCurrency';
+import { formatMoney } from '../lib/money';
 import { getTodayDateInputValue } from '../utils/dateUtils';
 import EmptyState from './EmptyState';
 import ConfirmDialog from './ConfirmDialog';
+import { ListSkeleton, RetryState, UndoToast } from './AsyncStates';
 
 const inputClasses = 'input-field input-field-icon';
 
@@ -17,9 +18,11 @@ function sortEntriesNewestFirst(list) {
 }
 
 function Income({
+  currency = 'SZL',
   userId,
-  currency = 'ZAR',
   accounts = [],
+  accountsLoadError = '',
+  onRetryDashboardData,
   onEntriesChange,
   onManageAccounts,
 }) {
@@ -27,6 +30,8 @@ function Income({
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
 
   const [streamForm, setStreamForm] = useState({ name: '', expected_amount: '' });
   const [savingStream, setSavingStream] = useState(false);
@@ -43,6 +48,8 @@ function Income({
 
   const [pendingDeleteStreamId, setPendingDeleteStreamId] = useState(null);
   const [pendingDeleteEntryId, setPendingDeleteEntryId] = useState(null);
+  const [undoAction, setUndoAction] = useState(null);
+  const [undoingDelete, setUndoingDelete] = useState(false);
 
   const today = getTodayDateInputValue();
 
@@ -68,7 +75,7 @@ function Income({
 
     const loadIncome = async () => {
       setLoading(true);
-      setError('');
+      setLoadError('');
 
       const [streamsResult, entriesResult] = await Promise.all([
         supabase
@@ -88,10 +95,10 @@ function Income({
       if (streamsResult.error || entriesResult.error) {
         const loadError = streamsResult.error || entriesResult.error;
         console.error('Failed loading income:', loadError);
-        setError(
+        setLoadError(
           loadError.message?.includes('permission denied') || loadError.code === '42501'
             ? 'Income tables exist but permissions are missing. Run supabase/income-tables-fix.sql in Supabase SQL Editor, then refresh.'
-            : `Could not load income data: ${loadError.message}`
+            : 'Could not load income data.'
         );
       } else {
         setStreams(streamsResult.data || []);
@@ -106,12 +113,12 @@ function Income({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, retryKey]);
 
   useEffect(() => {
-    if (loading || typeof onEntriesChange !== 'function') return;
+    if (loading || loadError || typeof onEntriesChange !== 'function') return;
     onEntriesChange(entries);
-  }, [entries, loading, onEntriesChange]);
+  }, [entries, loading, loadError, onEntriesChange]);
 
   const handleStreamSubmit = async (event) => {
     event.preventDefault();
@@ -190,6 +197,9 @@ function Income({
     const streamId = pendingDeleteStreamId;
     setPendingDeleteStreamId(null);
     if (!streamId) return;
+    const stream = streams.find((item) => item.id === streamId);
+    if (!stream) return;
+    const relatedEntries = entries.filter((entry) => entry.stream_id === streamId);
 
     const { error: deleteError } = await supabase
       .from('income_streams')
@@ -205,6 +215,40 @@ function Income({
 
     setStreams((prev) => prev.filter((stream) => stream.id !== streamId));
     setEntries((prev) => prev.filter((entry) => entry.stream_id !== streamId));
+    let streamRestored = false;
+    setUndoAction({
+      message: `${stream.name} and its logged income deleted.`,
+      restore: async () => {
+        if (!streamRestored) {
+          const { error: restoreError } = await supabase
+            .from('income_streams')
+            .insert([{ ...stream, user_id: userId }]);
+          if (restoreError) {
+            console.error('Failed restoring income stream:', restoreError);
+            setError('Could not undo stream deletion. Please retry.');
+            return false;
+          }
+          streamRestored = true;
+          setStreams((prev) => [...prev.filter((item) => item.id !== streamId), stream]);
+        }
+        if (relatedEntries.length) {
+          const { error: entriesRestoreError } = await supabase
+            .from('income_entries')
+            .insert(relatedEntries.map((entry) => ({ ...entry, user_id: userId })));
+          if (entriesRestoreError) {
+            console.error('Failed restoring stream income entries:', entriesRestoreError);
+            setError('The stream was restored, but its income history could not be restored. Retry Undo.');
+            return false;
+          }
+          setEntries((prev) => sortEntriesNewestFirst([
+            ...prev,
+            ...relatedEntries.filter((entry) => !prev.some((item) => item.id === entry.id)),
+          ]));
+        }
+        setError('');
+        return true;
+      },
+    });
   };
 
   const handleEntrySubmit = async (event) => {
@@ -277,16 +321,59 @@ function Income({
     }
 
     setEntries((prev) => prev.filter((entry) => entry.id !== entryId));
+    const deletedEntry = entries.find((entry) => entry.id === entryId);
+    if (deletedEntry) {
+      setUndoAction({
+        message: 'Income entry deleted.',
+        restore: async () => {
+          const { error: restoreError } = await supabase
+            .from('income_entries')
+            .insert([{ ...deletedEntry, user_id: userId }]);
+          if (restoreError) {
+            console.error('Failed restoring income entry:', restoreError);
+            setError('Could not undo income deletion. Please retry.');
+            return false;
+          }
+          setEntries((prev) => sortEntriesNewestFirst([...prev, deletedEntry]));
+          setError('');
+          return true;
+        },
+      });
+    }
+  };
+
+  const runUndo = async () => {
+    if (!undoAction || undoingDelete) return;
+    setUndoingDelete(true);
+    const restored = await undoAction.restore();
+    if (restored) setUndoAction(null);
+    setUndoingDelete(false);
   };
 
   if (loading) {
-    return <p className="panel-muted">Loading income…</p>;
+    return <ListSkeleton rows={4} label="Loading income" />;
+  }
+  if (accountsLoadError || loadError) {
+    return (
+      <RetryState
+        message={accountsLoadError || loadError}
+        onRetry={accountsLoadError ? onRetryDashboardData : () => setRetryKey((key) => key + 1)}
+      />
+    );
   }
 
   return (
     <div className="space-y-6">
+      {undoAction && (
+        <UndoToast
+          message={undoAction.message}
+          onUndo={runUndo}
+          onDismiss={() => setUndoAction(null)}
+          undoing={undoingDelete}
+        />
+      )}
       {error && (
-        <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
+        <p role="alert" className="settings-toast settings-toast-error">
           {error}
         </p>
       )}
@@ -295,12 +382,12 @@ function Income({
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="panel-heading">Income streams</h3>
-            <p className="mt-1 text-sm text-white/70">
+            <p className="mt-1 text-sm text-[var(--muted)]">
               Add sources like salary or freelance work with an expected amount.
             </p>
           </div>
-          <p className="text-sm text-emerald-300">
-            Total logged: <span className="font-semibold">{formatCurrency(totalLogged, currency)}</span>
+          <p className="text-sm text-[var(--income)]">
+            Total logged: <span className="font-semibold">{formatMoney(totalLogged, currency)}</span>
           </p>
         </div>
 
@@ -352,7 +439,7 @@ function Income({
               return (
                 <li
                   key={stream.id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-700/60 bg-slate-900/40 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  className="income-stream-row"
                 >
                   {isEditing ? (
                     <>
@@ -384,16 +471,16 @@ function Income({
                   ) : (
                     <>
                       <div>
-                        <p className="font-medium text-white">{stream.name}</p>
-                        <p className="text-sm text-white/70">
-                          Expected {formatCurrency(Number(stream.expected_amount || 0), currency)}
+                        <p className="font-medium text-[var(--ink)]">{stream.name}</p>
+                        <p className="text-sm text-[var(--muted)]">
+                          Expected {formatMoney(Number(stream.expected_amount || 0), currency)}
                         </p>
                       </div>
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => startEditStream(stream)}
-                          className="rounded-lg border border-slate-600/50 p-2 text-white/80 hover:text-white"
+                          className="btn-ghost account-icon-button"
                           aria-label={`Edit ${stream.name}`}
                         >
                           <Pencil className="h-4 w-4" />
@@ -401,7 +488,7 @@ function Income({
                         <button
                           type="button"
                           onClick={() => setPendingDeleteStreamId(stream.id)}
-                          className="rounded-lg border border-rose-500/30 p-2 text-rose-300 hover:text-rose-200"
+                          className="btn-ghost-danger account-icon-button"
                           aria-label={`Delete ${stream.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -418,15 +505,15 @@ function Income({
 
       <div className="dashboard-panel-inner">
         <h3 className="panel-heading mb-1">Log income</h3>
-        <p className="mb-4 text-sm text-white/70">Record income when it arrives.</p>
+        <p className="mb-4 text-sm text-[var(--muted)]">Record income when it arrives.</p>
 
         {accounts.length === 0 && (
-          <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-white">
+          <div className="income-account-notice mb-4 p-4 text-sm">
             <p>Add a manual account before logging income. No card details are needed.</p>
             <button
               type="button"
               onClick={onManageAccounts}
-              className="mt-2 font-semibold text-amber-200 hover:text-white hover:underline"
+              className="mt-2 font-semibold text-[var(--brand)] underline underline-offset-2"
             >
               Go to Accounts
             </button>
@@ -506,7 +593,7 @@ function Income({
         </form>
       </div>
 
-      <div className="dashboard-panel-inner overflow-x-auto">
+      <section className="dashboard-panel-inner income-history">
         <h3 className="panel-heading mb-4">Income history</h3>
         {entries.length === 0 ? (
           <EmptyState
@@ -514,46 +601,33 @@ function Income({
             description="Logged payments appear here separately from your expense transactions."
           />
         ) : (
-          <table className="min-w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-700/60 text-white/80">
-                <th className="px-4 py-3 font-medium">Date</th>
-                <th className="px-4 py-3 font-medium">Stream</th>
-                <th className="px-4 py-3 font-medium">Account</th>
-                <th className="px-4 py-3 font-medium">Amount</th>
-                <th className="px-4 py-3 font-medium"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
+          <ul className="income-history-list">
               {entries.map((entry) => (
-                <tr key={entry.id} className="border-b border-slate-800/60 text-slate-200">
-                  <td className="px-4 py-3">{entry.date}</td>
-                  <td className="px-4 py-3">{streamMap[entry.stream_id]?.name || 'Unknown'}</td>
-                  <td className="px-4 py-3">{accountMap[entry.account_id]?.name || 'Unassigned'}</td>
-                  <td className="px-4 py-3 font-medium text-emerald-300">
-                    {formatCurrency(Number(entry.amount || 0), currency)}
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                <li key={entry.id} className="income-history-row">
+                  <div className="income-history-copy">
+                    <span>{entry.date} · {streamMap[entry.stream_id]?.name || 'Unknown'} · {accountMap[entry.account_id]?.name || 'Unassigned'}</span>
+                  </div>
+                  <div className="income-history-actions">
+                    <span className="income-history-amount">{formatMoney(Number(entry.amount || 0), currency)}</span>
                     <button
                       type="button"
                       onClick={() => setPendingDeleteEntryId(entry.id)}
-                      className="rounded-lg p-2 text-rose-300 hover:bg-rose-500/10"
-                      aria-label="Delete income entry"
+                      className="btn-ghost-danger account-icon-button"
+                      aria-label={`Delete income entry from ${streamMap[entry.stream_id]?.name || 'unknown stream'}`}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </td>
-                </tr>
+                  </div>
+                </li>
               ))}
-            </tbody>
-          </table>
+          </ul>
         )}
-      </div>
+      </section>
 
       <ConfirmDialog
         open={pendingDeleteStreamId != null}
         title="Delete income stream?"
-        message="This removes the stream and all logged income linked to it."
+        message="This removes the stream and its logged income. You can restore them briefly with Undo."
         confirmLabel="Delete"
         danger
         onCancel={() => setPendingDeleteStreamId(null)}
@@ -563,7 +637,7 @@ function Income({
       <ConfirmDialog
         open={pendingDeleteEntryId != null}
         title="Delete income entry?"
-        message="This permanently removes the logged income record."
+        message="This removes the logged income record. You can restore it briefly with Undo."
         confirmLabel="Delete"
         danger
         onCancel={() => setPendingDeleteEntryId(null)}

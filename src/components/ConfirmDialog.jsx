@@ -30,7 +30,7 @@ function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+      className="confirm-dialog-backdrop"
       role="presentation"
       onClick={onCancel}
     >
@@ -39,24 +39,22 @@ function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-message"
-        className="w-full max-w-md rounded-2xl border border-slate-600/50 bg-slate-900 p-5 shadow-2xl"
+        className="confirm-dialog"
         onClick={(event) => event.stopPropagation()}
       >
         <h2
           id="confirm-dialog-title"
-          className="text-base font-semibold"
-          style={{ color: '#ffffff' }}
+          className="confirm-dialog-title"
         >
           {title}
         </h2>
         <p
           id="confirm-dialog-message"
-          className="mt-2 text-sm"
-          style={{ color: 'rgba(255, 255, 255, 0.85)' }}
+          className="confirm-dialog-message"
         >
           {message}
         </p>
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <div className="confirm-dialog-actions">
           <button type="button" onClick={onCancel} className="btn-secondary px-4 py-2">
             {cancelLabel}
           </button>
@@ -65,7 +63,7 @@ function ConfirmDialog({
             onClick={onConfirm}
             className={
               danger
-                ? 'inline-flex items-center justify-center rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/50'
+                ? 'btn-danger px-4 py-2'
                 : 'btn-primary px-4 py-2'
             }
           >

@@ -1,32 +1,32 @@
 import { useState, useEffect } from 'react';
-import { LayoutDashboard, ArrowLeftRight, PlusCircle, LogOut, Wallet, PiggyBank, BarChart3, Settings as SettingsIcon, CircleHelp, Menu, X, Banknote, Landmark } from 'lucide-react';
-import ProfileCard from './ProfileCard';
+import {
+    LayoutDashboard,
+    ArrowLeftRight,
+    LogOut,
+    Wallet,
+    PiggyBank,
+    BarChart3,
+    Settings as SettingsIcon,
+    CircleHelp,
+    Menu,
+    X,
+    Banknote,
+    Landmark,
+    User,
+} from 'lucide-react';
 
-// javaScript array of objects
-// key - a value that gets compared against activeTab to know which Nav item is currently selected and 
-// get passed to onTabChange when clicked
-
-// label - human readable text shown on the button
 const NAV_ITEMS = [
     {key:'overview', label: 'Overview',icon: LayoutDashboard},
     {key:'transactions', label: 'Transactions',icon: ArrowLeftRight},
     {key:'income', label: 'Income', icon: Banknote},
     {key:'accounts', label: 'Accounts', icon: Landmark},
-    {key:'add-expense',label: 'Add Expense', icon: PlusCircle},
     {key:'budgets', label: 'Budgets', icon: PiggyBank},
     {key: 'analytics', label:'Analytics', icon: BarChart3},
     {key: 'settings', label: 'Settings', icon: SettingsIcon},
     {key: 'help', label: 'Help', icon: CircleHelp},
 ];
 
-
-//Sidebar is fully controlled by the parent Dashboard: it receives the
-//current activeTab plus a setter, and simply reports user clicks upward
-
-
-// declares component as a function {activeTab, onTabChange,onLogout} - it is destructing the props object right in the function signature
-//
-function Sidebar({ activeTab, onTabChange, onLogout, onProfileSaved }) {
+function Sidebar({ activeTab, onTabChange, onLogout, profile, displayName }) {
     const [mobileOpen, setMobileOpen] = useState(false);
 
     useEffect(() => {
@@ -53,17 +53,17 @@ function Sidebar({ activeTab, onTabChange, onLogout, onProfileSaved }) {
     return (
         <>
             {/* Mobile top bar */}
-            <div className="sticky top-0 z-40 flex items-center justify-between bg-slate-950 px-4 py-3 text-white shadow-lg lg:hidden">
+            <div className="sticky top-0 z-40 flex items-center justify-between border-b border-[var(--hairline)] bg-[var(--surface)] px-4 py-3 text-[var(--ink)] lg:hidden">
                 <div className="flex items-center gap-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
-                        <Wallet className="h-4 w-4" />
+                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--bg)]">
+                        <Wallet className="h-4 w-4 text-[var(--brand)]" />
                     </div>
-                    <span className="text-base font-semibold tracking-tight">Expense Tracker</span>
+                    <span className="text-base font-semibold tracking-tight">SpendWise</span>
                 </div>
                 <button
                     type="button"
                     onClick={() => setMobileOpen(true)}
-                    className="rounded-lg p-2 text-indigo-100 transition-colors hover:bg-white/10 hover:text-white"
+                    className="rounded-lg p-2 text-[var(--ink)] transition-colors hover:bg-[var(--bg)]"
                     aria-label="Open menu"
                     aria-expanded={mobileOpen}
                 >
@@ -75,7 +75,7 @@ function Sidebar({ activeTab, onTabChange, onLogout, onProfileSaved }) {
             <button
                 type="button"
                 aria-label="Close menu overlay"
-                className={`fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-sm transition-opacity lg:hidden ${
+                className={`sidebar-overlay fixed inset-0 z-40 backdrop-blur-sm transition-opacity lg:hidden ${
                     mobileOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
                 }`}
                 onClick={() => setMobileOpen(false)}
@@ -84,94 +84,88 @@ function Sidebar({ activeTab, onTabChange, onLogout, onProfileSaved }) {
 
             {/* Sidebar — full viewport height on desktop; drawer on mobile */}
             <aside
-                className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[min(100%,18rem)] flex-col justify-between overflow-y-auto bg-slate-950 px-4 py-6 text-white shadow-2xl transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-72 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
+                className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[min(100%,18rem)] flex-col overflow-hidden border-r border-[var(--hairline)] bg-[var(--surface)] px-4 py-5 text-[var(--ink)] transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-72 lg:shrink-0 lg:translate-x-0 ${
                     mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
                 }`}
             >
-                <div>
-                    <div className='mb-8 flex items-center justify-between gap-3 px-2 lg:mb-10'>
+                <div className="flex min-h-0 flex-1 flex-col">
+                    <div className='mb-6 flex shrink-0 items-center justify-between gap-3 px-2'>
                         <div className='flex items-center gap-3'>
-                            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-white/15'>
-                                <Wallet className="h-5 w-5"/>
-                            </div>
-                            <span className='text-lg font-semibold tracking-tight'>Expense Tracker</span>
+                            <Wallet className="h-5 w-5 text-[var(--brand)]" aria-hidden="true" />
+                            <span className='text-lg font-semibold tracking-tight'>SpendWise</span>
                         </div>
                         <button
                             type="button"
                             onClick={() => setMobileOpen(false)}
-                            className="rounded-lg p-2 text-indigo-100 transition-colors hover:bg-white/10 hover:text-white lg:hidden"
+                            className="rounded-lg p-2 text-[var(--ink)] transition-colors hover:bg-[var(--bg)] lg:hidden"
                             aria-label="Close menu"
                         >
                             <X className="h-5 w-5" />
                         </button>
                     </div>
 
-                    { /*marks this block as navigation region*/}
-                    <nav className="space-y-1">
-                   { /*starts a list since buttons are naturally a list */}
-                    <ul className='space-y-1'>
-                        {NAV_ITEMS.map((item) => {
-                            const Icon = item.icon;
-                            const isActive = activeTab === item.key;
-                            return(
-                            //react uses key to track which item is which across re-renders
-                            <li key={item.key}>
-                                <button type="button" 
-                                onClick={() => handleTabChange(item.key)}
-                                aria-current={activeTab === item.key ? 'page' : 'false'}
-                                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-                                    isActive 
-                                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20 ring-1 ring-indigo-300 border-l-4 border-indigo-400'
-                                    : 'text-indigo-100 hover:bg-white/10 hover:text-white'
-                                }`}
-                            >
-                                <Icon className="h-4 w-4" />
-                                {item.label}
-                            </button>
-                            </li>
-                        );
-                        })}
-                    </ul>
-
-                    <div className="mt-6 flex flex-col gap-3 border-t border-white/10 pt-5">
-                        <ProfileCard variant="sidebar" onProfileSaved={onProfileSaved} />
-                        <button
-                            type="button"
-                            onClick={onLogout}
-                            className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-indigo-100 transition-colors hover:bg-white/10 hover:text-white"
-                        >
-                            <LogOut className="h-4 w-4" />
-                            Logout
-                        </button>
-                    </div>
-                </nav>
+                    <nav aria-label="Main navigation" className="min-h-0 flex-1 overflow-y-auto">
+                        <ul className='space-y-1'>
+                            {NAV_ITEMS.map((item) => {
+                                const Icon = item.icon;
+                                const isActive = activeTab === item.key;
+                                return (
+                                    <li key={item.key}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleTabChange(item.key)}
+                                            aria-current={isActive ? 'page' : undefined}
+                                            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                                                isActive
+                                                    ? 'bg-[var(--bg)] text-[var(--ink)]'
+                                                    : 'text-[var(--muted)] hover:bg-[var(--bg)]'
+                                            }`}
+                                        >
+                                            <Icon className="h-4 w-4" aria-hidden="true" />
+                                            {item.label}
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </nav>
                 </div>
 
-                <div className="mt-auto px-3 pt-6 text-center">
-                    <p className="text-xs text-indigo-100/80">
+                <div className="mt-4 shrink-0 border-t border-[var(--hairline)] pt-4">
+                    <div className="mb-3 flex min-w-0 items-center gap-3 px-2">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--bg)]">
+                            {profile?.avatar_url ? (
+                                <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                                <User className="h-4 w-4 text-[var(--muted)]" aria-hidden="true" />
+                            )}
+                        </div>
+                        <span className="truncate text-sm font-medium text-[var(--ink)]">
+                            {displayName || 'Account'}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onLogout}
+                        className="mb-3 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--muted)] transition-colors hover:bg-[var(--bg)]"
+                    >
+                        <LogOut className="h-4 w-4" aria-hidden="true" />
+                        Logout
+                    </button>
+                    <p className="text-center text-xs text-[var(--muted)]">
                         <a
                             href="/privacy"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline underline-offset-4 transition-colors hover:text-white"
+                            className="underline underline-offset-4 transition-colors hover:text-[var(--ink)]"
                         >
                             Privacy
                         </a>
                         <span className="mx-2">·</span>
                         <a
                             href="/terms"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline underline-offset-4 transition-colors hover:text-white"
+                            className="underline underline-offset-4 transition-colors hover:text-[var(--ink)]"
                         >
                             Terms
                         </a>
-                    </p>
-                    <p className="mt-3 text-[10px] font-medium uppercase tracking-[0.2em] text-white">
-                        Proudly created by
-                        <span className="mt-1.5 block text-xs font-semibold normal-case tracking-wide text-white">
-                            Sibonakaliso
-                        </span>
                     </p>
                 </div>
             </aside>

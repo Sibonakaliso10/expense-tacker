@@ -77,7 +77,7 @@ function TermsOfService() {
       <LegalSection heading="9. Contact">
         <p>
           Questions about these terms? Email{' '}
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-indigo-600 underline">
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-[var(--brand)] underline">
             {SUPPORT_EMAIL}
           </a>.
         </p>

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getBudgetPeriodDaysLeft,
   filterTransactionsByBudgetPeriod,
   getBudgetPeriod,
+  getBudgetPeriodFromStartKey,
+  getPreviousBudgetPeriod,
   isDateInBudgetPeriod,
   toDateKey,
 } from './budgetPeriod';
@@ -17,6 +20,18 @@ describe('budgetPeriod', () => {
     expect(period.endKey).toBe('2026-04-01');
   });
 
+  it('keeps date-only references on their stated local calendar day', () => {
+    const period = getBudgetPeriod(1, '2026-08-01');
+    expect(period.startKey).toBe('2026-08-01');
+    expect(period.endKey).toBe('2026-09-01');
+  });
+
+  it('builds a history period from its configured reset-day key', () => {
+    const period = getBudgetPeriodFromStartKey('2026-07-25');
+    expect(period.startKey).toBe('2026-07-25');
+    expect(period.endKey).toBe('2026-08-25');
+  });
+
   it('starts from reset day when current date is on/after it', () => {
     const period = getBudgetPeriod(25, new Date(2026, 2, 26));
     expect(period.startKey).toBe('2026-03-25');
@@ -27,6 +42,16 @@ describe('budgetPeriod', () => {
     const period = getBudgetPeriod(25, new Date(2026, 2, 10));
     expect(period.startKey).toBe('2026-02-25');
     expect(period.endKey).toBe('2026-03-25');
+  });
+
+  it('gets the preceding period using the configured reset day', () => {
+    const period = getPreviousBudgetPeriod(25, new Date(2026, 2, 10));
+    expect(period.startKey).toBe('2026-01-25');
+    expect(period.endKey).toBe('2026-02-25');
+  });
+
+  it('counts today through the end of the current period inclusively', () => {
+    expect(getBudgetPeriodDaysLeft(25, new Date(2026, 2, 10))).toBe(15);
   });
 
   it('filters transactions inside the period only', () => {

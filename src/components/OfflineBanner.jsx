@@ -37,7 +37,7 @@ function OfflineBanner() {
     return (
       <div
         role="alert"
-        className="fixed inset-x-0 top-0 z-100 flex items-center justify-center gap-2 bg-amber-500 px-4 py-2 text-sm font-medium text-slate-900 shadow-lg"
+        className="offline-banner is-offline fixed inset-x-0 top-0 z-100 flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium shadow-lg"
       >
         <WifiOff className="h-4 w-4 shrink-0" />
         You are offline — reconnect to save your changes.
@@ -49,7 +49,7 @@ function OfflineBanner() {
     return (
       <div
         role="status"
-        className="fixed inset-x-0 top-0 z-100 flex items-center justify-center gap-2 bg-emerald-500 px-4 py-2 text-sm font-medium text-white shadow-lg"
+        className="offline-banner is-online fixed inset-x-0 top-0 z-100 flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium shadow-lg"
       >
         <Wifi className="h-4 w-4 shrink-0" />
         Back online — you can save again.

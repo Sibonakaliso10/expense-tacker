@@ -23,7 +23,7 @@ function App() {
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<TermsOfService />} />
           <Route
-            path="/dashboard"
+            path="/dashboard/:section?"
             element={
               <RequireAuth>
                 <Dashboard />

@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Wallet, Eye, EyeOff, Mail, Lock } from 'lucide-react';
+import { Wallet, Eye, EyeOff, Mail } from 'lucide-react';
 import { validatePassword } from '../utils/passwordValidation';
-import { supabase } from '../supabaseClient'
-
-// Note: You can remove the './Login.css' import since we are using Tailwind now!
+import { supabase } from '../supabaseClient';
+import { Button, Field, Section, TextInput } from './ui';
 
 // Keeps the form filled in when a user leaves to read /terms or /privacy and
 // comes back. Session storage is per-tab and cleared when the tab closes.
@@ -22,6 +21,31 @@ function clearDraft() {
     sessionStorage.removeItem(DRAFT_KEY);
 }
 
+function getAuthErrorMessage(error, fallback) {
+    const message = typeof error === 'string' ? error : error?.message;
+    const normalizedMessage = typeof message === 'string' ? message.toLowerCase() : '';
+
+    if (
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        /failed to fetch|fetch failed|network error|load failed|networkerror/.test(normalizedMessage)
+    ) {
+        return 'Network error. Check your connection and try again.';
+    }
+
+    if (
+        error?.code === 'invalid_credentials' ||
+        /invalid login credentials|invalid_credentials/.test(normalizedMessage)
+    ) {
+        return 'Email or password is incorrect.';
+    }
+
+    if (!normalizedMessage.trim() || normalizedMessage.trim() === '{}') {
+        return fallback;
+    }
+
+    return message;
+}
+
 function Login() {
 
     const draft = readDraft();
@@ -31,6 +55,8 @@ function Login() {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [emailError, setEmailError] = useState('');
+    const [passwordError, setPasswordError] = useState('');
     const navigate = useNavigate();
     const [showPassword, setShowPassword] = useState(false);
     const [agreedToTerms, setAgreedToTerms] = useState(Boolean(draft.agreedToTerms));
@@ -47,6 +73,13 @@ function Login() {
         e.preventDefault();
         setError('');
         setSuccess('');
+
+        if (!email.trim()) {
+            setEmailError('Enter your email address.');
+            return;
+        }
+
+        setEmailError('');
         setSubmitting(true);
 
         try {
@@ -55,12 +88,35 @@ function Login() {
             });
 
             if (resetError) {
-                setError(resetError.message);
+                setError(getAuthErrorMessage(resetError, 'Could not send the reset link. Please try again.'));
             } else {
                 setSuccess('Check your email for a password reset link.');
             }
-        } catch {
-            setError('An unexpected error occurred. Please try again.');
+        } catch (requestError) {
+            setError(getAuthErrorMessage(requestError, 'Could not send the reset link. Please try again.'));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleGoogleSignIn = async () => {
+        setError('');
+        setSuccess('');
+        setSubmitting(true);
+
+        try {
+            const { error: googleError } = await supabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: {
+                    redirectTo: window.location.origin,
+                },
+            });
+
+            if (googleError) {
+                setError(getAuthErrorMessage(googleError, 'Could not sign in with Google. Please try again.'));
+            }
+        } catch (requestError) {
+            setError(getAuthErrorMessage(requestError, 'Could not sign in with Google. Please try again.'));
         } finally {
             setSubmitting(false);
         }
@@ -70,6 +126,16 @@ function Login() {
         e.preventDefault();
         setError('');
         setSuccess('');
+
+        const nextEmailError = email.trim() ? '' : 'Enter your email address.';
+        const nextPasswordError = mode !== 'forgot-password' && !password
+            ? 'Enter your password.'
+            : '';
+        setEmailError(nextEmailError);
+        setPasswordError(nextPasswordError);
+
+        if (nextEmailError || nextPasswordError) return;
+
         setSubmitting(true);
 
         try {
@@ -80,7 +146,7 @@ function Login() {
                 });
 
                 if (signInError) {
-                    setError(signInError.message);
+                    setError(getAuthErrorMessage(signInError, 'Could not sign in. Check your details and try again.'));
                 } else {
                     clearDraft();
                     navigate('/dashboard', { replace: true });
@@ -105,7 +171,7 @@ function Login() {
                 });
 
                 if (signUpError) {
-                    setError(signUpError.message);
+                    setError(getAuthErrorMessage(signUpError, 'Could not create your account. Please try again.'));
                 } else {
                     setSuccess('Account created successfully. Please sign in.');
                     setMode('sign-in');
@@ -113,214 +179,233 @@ function Login() {
                     setAgreedToTerms(false);
                 }
             }
-        } catch {
-            setError('An unexpected error occurred. Please try again.');
+        } catch (requestError) {
+            setError(getAuthErrorMessage(requestError, 'Unable to complete your request. Please try again.'));
         } finally {
             setSubmitting(false);
         }
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-linear-to-br from-slate-900 via-blue-950 to-indigo-900 px-4 py-12 sm:px-6 lg:px-8 w-full">
-   
-          <div className="w-full max-w-md space-y-8 rounded-xl bg-white p-8 shadow-lg">
-                <div className="mb-6 flex items-center justify-center gap-3">
-                    <div className="h-12 w-full flex items-center justify-center rounded-xl bg-slate-900 shadow-inner">
-                        <Wallet className="h-5 w-5 text-emerald-400 mr-2"/>
-                        <span className="text-lg font-semibold tracking-tight text-white">Expense Tracker</span>
+        <main className="login-page">
+            <Section className="login-surface">
+                <header className="login-header">
+                    <div className="login-wordmark">
+                        <Wallet aria-hidden="true" size={18} />
+                        <span>SpendWise</span>
                     </div>
-                </div>
-           
-
-                <h1 className="mb-1 text-xl text-center font-semibold text-slate-800">
-                    {mode === 'sign-in'
-                        ? 'Sign-in'
-                        : mode === 'sign-up'
-                          ? 'Create an account'
-                          : 'Reset your password'}
-                </h1>
-
-                <p className="mb-4 text-sm text-slate-800">
-                    {mode === 'sign-in'
-                        ? 'Welcome back - enter your details below.'
-                        : mode === 'sign-up'
-                          ? 'Sign up with your email or password.'
-                          : "Enter your email and we'll send you a reset link."}
-                </p>
+                    <h1>
+                        {mode === 'sign-in'
+                            ? 'Sign in'
+                            : mode === 'sign-up'
+                              ? 'Create an account'
+                              : 'Reset your password'}
+                    </h1>
+                    <p>
+                        {mode === 'sign-in'
+                            ? 'Sign in to see where your money went.'
+                            : mode === 'sign-up'
+                              ? 'Sign up with your email and password.'
+                              : "Enter your email and we'll send you a reset link."}
+                    </p>
+                </header>
 
                 {error && (
-                    <p role='alert' className=" mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+                    <p role="alert" className="login-message login-message-error">
                         {error}
                     </p>
                 )}
                 {success && (
-                    <p role='status' className=" mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                    <p role="status" className="login-message login-message-success">
                         {success}
                     </p>
                 )}
 
-            <form
-                className="space-y-6 bg-linear-to-br from-white via-slate-100 to-blue-50 bg-opacity-70 rounded-xl shadow-xl p-8 border border-slate-200"
-                onSubmit={mode === 'forgot-password' ? handleForgotPassword : handleSubmit}
-            >
-                <div className="space-y-4">
-                    {/* Email Field Group */}
-                    <div className="flex flex-col space-y-1">
-                        <label htmlFor="email" className="mb-1 text-sm font-medium text-gray-700">Email</label>
-                        <div className="relative flex items-center">
-                            <Mail className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" aria-hidden="true" />
-                            <input 
+
+                <form
+                    className="login-form"
+                    noValidate
+                    onSubmit={mode === 'forgot-password' ? handleForgotPassword : handleSubmit}
+                >
+                    <Field label="Email" id="email" error={emailError}>
+                        <div className="login-input-with-icon">
+                            <TextInput
                                 type="email"
                                 id="email"
                                 name="email"
                                 autoComplete="email"
                                 inputMode="email"
                                 placeholder="Enter your email"
-                                className="w-full rounded-lg border border-gray-200 py-2.5 pl-10 pr-4 text-gray-900 bg-white bg-opacity-80 placeholder-gray-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 text-sm transition"
                                 value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                required   
+                                aria-invalid={Boolean(emailError)}
+                                onChange={(event) => {
+                                    setEmail(event.target.value);
+                                    if (emailError) setEmailError('');
+                                }}
                             />
+                            <Mail aria-hidden="true" className="login-field-icon" size={16} />
                         </div>
-                    </div>
+                    </Field>
 
                     {mode !== 'forgot-password' && (
-                        <div className="flex flex-col space-y-1">
-                            <div className="flex items-center justify-between">
-                                <label htmlFor="password" className="mb-1 text-sm font-medium text-gray-700">Password</label>
-                                {mode === 'sign-in' && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setMode('forgot-password');
-                                            setError('');
-                                            setSuccess('');
-                                        }}
-                                        className="text-xs text-indigo-600 hover:underline"
-                                    >
-                                        Forgot password?
-                                    </button>
-                                )}
-                            </div>
-                            <div className="relative flex items-center">
-                                <Lock className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" aria-hidden="true" />
-                                <input
+                        <Field
+                            label="Password"
+                            id="password"
+                            labelAction={mode === 'sign-in' ? (
+                                <button
+                                    type="button"
+                                    className="login-link"
+                                    onClick={() => {
+                                        setMode('forgot-password');
+                                        setError('');
+                                        setEmailError('');
+                                        setPasswordError('');
+                                        setSuccess('');
+                                    }}
+                                >
+                                    Forgot password?
+                                </button>
+                            ) : null}
+                            error={passwordError}
+                            className="login-password-field"
+                        >
+                            <div className="login-input-with-icon">
+                                <TextInput
                                     type={showPassword ? 'text' : 'password'}
                                     name="password"
                                     id="password"
                                     autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
                                     placeholder="Enter your password"
-                                    className="w-full rounded-lg border border-gray-200 py-2.5 pl-10 pr-10 text-gray-900 bg-white bg-opacity-80 placeholder-gray-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 text-sm transition"
                                     value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                required
-                                minLength={mode === 'sign-up' ? 8 : 6}
-                            />
+                                    aria-invalid={Boolean(passwordError)}
+                                    minLength={mode === 'sign-up' ? 8 : 6}
+                                    onChange={(event) => {
+                                        setPassword(event.target.value);
+                                        if (passwordError) setPasswordError('');
+                                    }}
+                                />
                                 <button
                                     type="button"
-                                    onClick={() => setShowPassword((s) => !s)}
+                                    onClick={() => setShowPassword((visible) => !visible)}
                                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                                    className="login-password-toggle"
                                 >
-                                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                 </button>
                             </div>
                             {mode === 'sign-up' && (
-                                <p className="mt-1 text-xs text-black">
+                                <p className="login-hint">
                                     Min 8 characters with a letter, number &amp; special character.
                                 </p>
                             )}
-                        </div>
+                        </Field>
                     )}
-                </div>
 
-                {/* Terms agreement — required for first-time users creating an account */}
-                {mode === 'sign-up' && (
-                    <label htmlFor="agree_terms" className="flex items-start gap-2.5 text-xs text-black">
-                        <input
-                            id="agree_terms"
-                            type="checkbox"
-                            checked={agreedToTerms}
-                            onChange={(e) => {
-                                setAgreedToTerms(e.target.checked);
-                                setError('');
-                            }}
-                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                            required
-                        />
-                        <span>
-                            I have read and agree to the{' '}
-                            <Link to="/terms" className="text-indigo-600 hover:underline">
-                                Terms of Service
-                            </Link>{' '}
-                            and{' '}
-                            <Link to="/privacy" className="text-indigo-600 hover:underline">
-                                Privacy Policy
-                            </Link>
-                            .
-                        </span>
-                    </label>
+                    
+                
+
+                    {mode === 'sign-up' && (
+                        <label htmlFor="agree_terms" className="login-terms-checkbox">
+                            <input
+                                id="agree_terms"
+                                type="checkbox"
+                                checked={agreedToTerms}
+                                onChange={(event) => {
+                                    setAgreedToTerms(event.target.checked);
+                                    setError('');
+                                }}
+                            />
+                            <span>
+                                I have read and agree to the{' '}
+                                <Link to="/terms" className="login-link">Terms of Service</Link>
+                                {' '}and{' '}
+                                <Link to="/privacy" className="login-link">Privacy Policy</Link>.
+                            </span>
+                        </label>
+                    )}
+
+                    <Button
+                        type="submit"
+                        variant="primary"
+                        className="login-submit"
+                        disabled={submitting || (mode === 'sign-up' && !agreedToTerms)}
+                    >
+                        {submitting
+                            ? mode === 'forgot-password'
+                                ? 'Sending link…'
+                                : mode === 'sign-up'
+                                  ? 'Creating account…'
+                                  : 'Signing in…'
+                            : mode === 'sign-in'
+                              ? 'Sign in'
+                              : mode === 'sign-up'
+                                ? 'Sign up'
+                                : 'Send reset link'}
+                    </Button>
+
+                    {mode === 'sign-in' && (
+                    <>
+                    <div className="login-divider" aria-hidden="true"><span>or</span></div>
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            className="login-google-button"
+                            disabled={submitting}
+                            onClick={handleGoogleSignIn}
+                        >
+                            <svg aria-hidden="true" viewBox="0 0 48 48" className="login-google-icon">
+                                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
+                                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94a11.05 11.05 0 0 1-4.8 7.24l7.73 6C44.38 38.05 46.98 31.95 46.98 24.55Z" />
+                                <path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19Z" />
+                                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.8l-7.73-6c-2.14 1.44-4.89 2.3-8.17 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" />
+                            </svg>
+                            Continue with Google
+                        </Button>
+                    </>
+                )}
+                </form>
+
+                {mode === 'forgot-password' ? (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setMode('sign-in');
+                            setError('');
+                            setEmailError('');
+                            setPasswordError('');
+                            setSuccess('');
+                        }}
+                        className="login-mode-switch"
+                    >
+                        Back to sign in
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
+                            setError('');
+                            setEmailError('');
+                            setPasswordError('');
+                            setSuccess('');
+                            setAgreedToTerms(false);
+                        }}
+                        className="login-mode-switch"
+                    >
+                        {mode === 'sign-in'
+                            ? <strong>Don't have an account? Sign up</strong>
+                            : <strong>Already have an account? Sign in</strong>}
+                    </button>
                 )}
 
-                {/* Submit Button */}
-                <button 
-                    type="submit" 
-                    disabled={submitting || (mode === 'sign-up' && !agreedToTerms)}
-                    className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow hover:bg-indigo-500 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-indigo-600 transition disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {submitting
-                        ? 'Please wait...'
-                        : mode === 'sign-in'
-                          ? 'Sign-in'
-                          : mode === 'sign-up'
-                            ? 'Sign-up'
-                            : 'Send reset link'}
-                </button>
-            </form>
-     
-
-            {mode === 'forgot-password' ? (
-                <button
-                    type="button"
-                    onClick={() => {
-                        setMode('sign-in');
-                        setError('');
-                        setSuccess('');
-                    }}
-                    className="mt-4 w-full text-center text-sm text-indigo-600 hover:underline"
-                >
-                    Back to sign in
-                </button>
-            ) : (
-                <button
-                    type="button"
-                    onClick={() => {
-                        setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
-                        setError('');
-                        setSuccess('');
-                        setAgreedToTerms(false);
-                    }}
-                    className="mt-4 w-full text-center text-sm text-indigo-600 hover:underline"
-                >
-                    {mode === 'sign-in'
-                        ? "Don't have an account? Sign up"
-                        : 'Already have an account? Sign in'}
-                </button>
-            )}
-
-            <p className="mt-6 text-center text-xs text-black">
-                By using SpendWise you agree to our{' '}
-                <Link to="/terms" className="text-indigo-600 hover:underline">
-                    Terms of Service
-                </Link>{' '}
-                and{' '}
-                <Link to="/privacy" className="text-indigo-600 hover:underline">
-                    Privacy Policy
-                </Link>
-                .
-            </p>
-        </div>
-        </div>
+                <p className="login-legal">
+                    By using SpendWise you agree to our{' '}
+                    <Link to="/terms" className="login-link">Terms of Service</Link>
+                    {' '}and{' '}
+                    <Link to="/privacy" className="login-link">Privacy Policy</Link>.
+                </p>
+            </Section>
+        </main>
     );
 }
 

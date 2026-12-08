@@ -80,7 +80,7 @@ http://localhost:5173
 
 ## 3. Database schema
 
-SpendWise stores data in PostgreSQL with Row Level Security (RLS). Each user can only read and write their own rows.
+SpendWise stores data in PostgreSQL with Row Level Security (RLS). The browser uses the Supabase project URL and anon/public key; RLS policies are what restrict database rows to the signed-in user. Do not put a service-role key in the frontend or disable RLS.
 
 ### Run SQL in this order
 
@@ -92,7 +92,10 @@ SpendWise stores data in PostgreSQL with Row Level Security (RLS). Each user can
 | 1 | `supabase/schema.sql` | `profiles`, `user_preferences`, `transactions`, `budgets`, `budget_goals` |
 | 2 | `supabase/income-tables.sql` | `income_streams`, `income_entries` |
 | 3 | `supabase/accounts.sql` | `accounts` plus `account_id` on transactions and income entries |
-| 4 | `supabase/income-tables-fix.sql` | Only if the Income tab reports a permission error |
+| 4 | `supabase/goal-contributions.sql` | Account-linked savings contributions, balance-checking function, and RLS policies |
+| 5 | `supabase/income-tables-fix.sql` | Only if the Income tab reports a permission error |
+
+Run the scripts in order in the Supabase SQL Editor. If `goal-contributions.sql` was already installed before the latest UI changes, run it again to add the authenticated update permission and policy used when Undo reconnects a goal's contribution history. The script is designed to be re-run safely.
 
 ### Tables
 
@@ -105,7 +108,8 @@ SpendWise stores data in PostgreSQL with Row Level Security (RLS). Each user can
 | `income_streams` | Named income sources |
 | `income_entries` | Logged income payments |
 | `budgets` | Category limits per month |
-| `budget_goals` | Savings goals and contributions |
+| `budget_goals` | Savings goal targets and progress |
+| `goal_contributions` | Account-linked savings transfers; contribution rows are user-owned and can be reconnected to a restored goal |
 
 ### Verify
 
@@ -150,16 +154,30 @@ npm run dev
 
 Go to **Authentication → URL Configuration**.
 
+Set the **Site URL** to your production app URL when deploying. Add each app URL used for OAuth and password recovery to **Redirect URLs**.
+
 ### Local development
 
 | Setting | Value |
 |---|---|
 | **Site URL** | `http://localhost:5173` |
-| **Redirect URLs** | `http://localhost:5173/reset-password` |
+| **Redirect URLs** | `http://localhost:5173/**` |
 
 Click **Save**.
 
-SpendWise uses email and password only (no Google or GitHub login).
+For production, add your deployed domain and the reset-password URL too, for example `https://your-domain.example/**`.
+
+### Google sign-in
+
+Google sign-in requires OAuth credentials in both Google Cloud and Supabase:
+
+1. In Google Cloud Console, configure the OAuth consent screen and create an OAuth client ID for a **Web application**.
+2. Add this Supabase callback URL to the Google OAuth client's **Authorized redirect URIs**: `https://<project-ref>.supabase.co/auth/v1/callback`. Find the project reference in your Supabase project URL.
+3. In Supabase, open **Authentication → Providers → Google**, enable Google, and enter the Google client ID and client secret.
+4. Save the provider settings. Keep the client secret in Supabase; it must not be added to the React app or any `VITE_` variable.
+5. Add the local and production app URLs to Supabase **Authentication → URL Configuration → Redirect URLs**. The app returns OAuth users to the app's origin after Supabase completes the callback.
+
+Google may require the OAuth consent screen to be published, or the user's Google account to be added as a test user, depending on the consent-screen publishing status.
 
 ---
 
@@ -196,10 +214,15 @@ Checklist:
 - [ ] `npm run dev` starts without a missing-env error
 - [ ] App opens at `http://localhost:5173`
 - [ ] Sign-up and sign-in work
+- [ ] Google sign-in returns to SpendWise and opens the dashboard
 - [ ] Password reset email arrives (check spam)
 - [ ] You can create an account, add an expense, and log income
+- [ ] You can set an overall/category budget and create a savings goal
+- [ ] A goal contribution is rejected if it exceeds the selected account's available balance
+- [ ] Delete actions offer a brief Undo option
 - [ ] Data is still there after refresh
 - [ ] **Help** opens from the sidebar under Settings
+- [ ] At a 360px-wide viewport, pages do not cause horizontal body scrolling
 
 Run tests:
 
@@ -274,6 +297,9 @@ Run `supabase/income-tables-fix.sql` in the SQL Editor, then refresh.
 ### Account insert fails
 
 Run `supabase/accounts.sql` after `schema.sql` and `income-tables.sql`.
+
+### Goal contributions fail or show “API Disabled”
+Run `supabase/goal-contributions.sql` after the accounts and income scripts. In **Integrations → Data API → Settings**, ensure `public` is an exposed schema and `goal_contributions` is an exposed table. The app uses the authenticated role; anonymous table access is not granted. Keep RLS enabled and its policies in place.
 
 ### Password reset lands on login
 

@@ -1,6 +1,6 @@
 # SpendWise
 
-A personal expense tracker for recording spending, income, accounts, category budgets, and savings goals. Built with React and Supabase.
+A personal finance tracker for recording spending, income, accounts, category budgets, and savings goals. SpendWise is built with React and Supabase.
 
 **Created by [Sibonakaliso](https://github.com/Sibonakaliso10)**
 
@@ -16,23 +16,26 @@ A personal expense tracker for recording spending, income, accounts, category bu
 ## Features
 
 ### Money tracking
-- **Overview** — period totals, remaining budget, balance, and charts
+- **Overview** — current-period totals, remaining budget, combined balance, and recent transactions
 - **Add Expense** — date, category, account, and amount (no future dates)
-- **Transactions** — search, export CSV, print, and delete
-- **Income** — streams plus logged payments when money arrives
+- **Transactions** — search, export CSV, print, and delete with a short Undo window
+- **Income** — streams, logged payments, stacked history rows, and Undo after deletion
 - **Accounts** — cash, bank, or mobile wallet with opening balance only (no card numbers)
 
 ### Planning
-- **Budgets** — monthly category limits with optional rollover
-- **Savings goals** — targets and manual contributions
-- **Analytics** — spending trend, month comparison, and insight cards
+- **Budgets** — one overall limit, category limits carried into each new period, optional rollover, and budget history
+- **Savings goals** — targets and account-backed contributions that reduce the selected account balance
+- **Analytics** — ranked category spending, daily spending trend, month comparison, and sentence-style category changes
 
 ### Account
 - Email and password sign-up / sign-in
+- Google sign-in (requires Google OAuth configuration in Supabase; see [setup guide](./docs/SETUP.md))
 - Forgot password and reset-password flow
 - Currency and budget reset day
-- Profile name and photo from the sidebar
+- Profile name and photo in Settings
 - In-app **Help** pane under Settings
+- Retry states for failed data loads and loading skeletons
+- Responsive light theme with keyboard focus indicators
 
 ---
 
@@ -72,7 +75,7 @@ copy .env.example .env.local
 # Edit .env.local with your Supabase URL and anon key
 
 # 4. Set up the database (see docs/SETUP.md)
-# Run supabase/schema.sql, then income-tables.sql, then accounts.sql
+# Run the SQL scripts in the order listed there
 
 # 5. Start the development server
 npm run dev
@@ -136,8 +139,9 @@ expense-tacker/
 ├── public/
 ├── src/
 │   ├── auth/                 # Session provider and route guards
-│   ├── components/           # UI: dashboard, forms, charts, help
+│   ├── components/           # Pages, shared UI, loading/retry states, charts, help
 │   ├── content/              # In-app help topics
+│   ├── lib/                  # Shared money formatting
 │   ├── utils/                # Dates, passwords, budget period
 │   ├── App.jsx               # Routes
 │   └── supabaseClient.js     # Supabase client
@@ -145,7 +149,8 @@ expense-tacker/
 │   ├── schema.sql            # Core tables + RLS
 │   ├── income-tables.sql     # Income streams and entries
 │   ├── income-tables-fix.sql # Permission repair for income tables
-│   └── accounts.sql          # Manual accounts
+│   ├── accounts.sql          # Manual accounts
+│   └── goal-contributions.sql # Account-backed savings transfers
 ├── .env.example
 ├── vercel.json
 └── package.json
@@ -161,7 +166,7 @@ expense-tacker/
 | `/reset-password` | Set a new password from email link | Recovery |
 | `/privacy` | Privacy Policy | Public |
 | `/terms` | Terms of Service | Public |
-| `/dashboard` | Main app (all sidebar views) | Protected |
+| `/dashboard` and `/dashboard/:section` | Main app views (overview, transactions, income, accounts, budgets, analytics, settings, help) | Protected |
 
 ---
 
@@ -173,7 +178,8 @@ expense-tacker/
 4. Deploy.
 5. In **Supabase → Authentication → URL Configuration**, add:
    - Site URL: `https://your-app.vercel.app`
-   - Redirect URL: `https://your-app.vercel.app/reset-password`
+   - Redirect URLs: `https://your-app.vercel.app/**`
+6. To enable Google sign-in, configure the Google OAuth provider in Supabase as described in [docs/SETUP.md](./docs/SETUP.md).
 
 `vercel.json` is already configured for SPA routing.
 
@@ -195,6 +201,7 @@ npm test
 | Env vars not applying | Restart `npm run dev` after editing `.env.local` |
 | Cannot add an expense | Create an account on the **Accounts** page first |
 | Income tab fails to load | Run `supabase/income-tables.sql`, then `income-tables-fix.sql` if needed |
+| Goal contributions fail | Run `supabase/goal-contributions.sql` after the schema, income, and account scripts; check Data API exposure and RLS as described in `docs/SETUP.md` |
 | Data not saving | Confirm `schema.sql` ran and RLS policies are enabled |
 | Password reset link fails | Add `/reset-password` to Supabase redirect URLs |
 

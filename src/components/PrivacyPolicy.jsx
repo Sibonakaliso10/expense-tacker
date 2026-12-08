@@ -15,7 +15,7 @@ function PrivacyPolicy() {
         <p>
           {APP_NAME} is operated by {RESPONSIBLE_PARTY}. For any privacy
           question or request, contact{' '}
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-indigo-600 underline">
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-[var(--brand)] underline">
             {SUPPORT_EMAIL}
           </a>.
         </p>
@@ -80,7 +80,7 @@ function PrivacyPolicy() {
         </ul>
         <p className="mt-2">
           To exercise any of these rights, email{' '}
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-indigo-600 underline">
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-[var(--brand)] underline">
             {SUPPORT_EMAIL}
           </a>{' '}
           from the address linked to your account. We aim to respond within a

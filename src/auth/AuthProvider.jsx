@@ -45,9 +45,9 @@ export function AuthProvider({ children }) {
 
 export function AuthLoader() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-700">
-      <div className="flex flex-col items-center gap-3 rounded-3xl border border-slate-200 bg-white/90 px-6 py-8 shadow-lg shadow-slate-200/50 backdrop-blur-sm">
-        <Loader2 className="h-10 w-10 animate-spin text-indigo-600" />
+    <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--ink)]">
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-6 py-8 shadow-lg backdrop-blur-sm">
+        <Loader2 className="h-10 w-10 animate-spin text-[var(--brand)]" />
         <p className="text-sm font-medium">Checking authentication…</p>
       </div>
     </div>

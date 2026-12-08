@@ -1,21 +1,20 @@
-// Settings.jsx
-// Brings together the full ProfileCard, user_preferences (currency,
-// budget reset day), and a basic account section (change password,
-// sign out).
-//
-// Props:
-//   userId    - the logged-in user's id (session.user.id)
-//   onLogout  - the same sign-out handler Dashboard passes to Sidebar
-//   onPrefsSaved - the handler called when preferences are saved
-
-import { useState, useEffect } from 'react';
-import { DollarSign, CalendarClock, Lock, Eye, EyeOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { validatePassword, PASSWORD_REQUIREMENTS_MESSAGE } from '../utils/passwordValidation';
+import { getBudgetPeriod } from '../utils/budgetPeriod';
+import ProfileCard from './ProfileCard';
+import { Field, Select, TextInput } from './ui';
+import { ListSkeleton, RetryState } from './AsyncStates';
 
-const inputClasses = 'input-field input-field-icon';
-
-const CURRENCY_OPTIONS = ['USD', 'EUR', 'GBP', 'ZAR', 'SZL', 'CAD', 'AUD'];
+const CURRENCY_OPTIONS = [
+  { value: 'USD', label: 'USD' },
+  { value: 'EUR', label: 'EUR' },
+  { value: 'GBP', label: 'GBP' },
+  { value: 'ZAR', label: 'ZAR' },
+  { value: 'SZL', label: 'E (SZL)' },
+  { value: 'CAD', label: 'CAD' },
+  { value: 'AUD', label: 'AUD' },
+];
 
 function normalizePrefs(data) {
   if (!data) return null;
@@ -25,300 +24,314 @@ function normalizePrefs(data) {
   };
 }
 
-function Settings({ userId, monthlyBudget, onPrefsSaved }) {
-  // ---- Preferences state ----
+function getPasswordRequirements(password) {
+  return [
+    { label: '8+ characters', valid: password.length >= 8 },
+    { label: 'At least one letter', valid: /[A-Za-z]/.test(password) },
+    { label: 'At least one number', valid: /\d/.test(password) },
+    { label: 'At least one special character', valid: /[^A-Za-z0-9]/.test(password) },
+  ];
+}
+
+function formatSettingsPeriod(resetDay) {
+  const { startInclusive, endExclusive } = getBudgetPeriod(resetDay);
+  const lastDay = new Date(endExclusive);
+  lastDay.setDate(lastDay.getDate() - 1);
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+  });
+  return `${formatter.format(startInclusive)} - ${formatter.format(lastDay)}`;
+}
+
+function Settings({ userId, monthlyBudget, onPrefsSaved, onProfileSaved }) {
   const [prefs, setPrefs] = useState({
     currency: 'ZAR',
     budget_reset_day: 1,
   });
   const [loadingPrefs, setLoadingPrefs] = useState(true);
+  const [prefsLoadError, setPrefsLoadError] = useState('');
+  const [prefsRetryKey, setPrefsRetryKey] = useState(0);
   const [savingPrefs, setSavingPrefs] = useState(false);
-  const [prefsError, setPrefsError] = useState('');
-  const [prefsSaved, setPrefsSaved] = useState(false);
+  const [prefsToast, setPrefsToast] = useState(null);
 
-  // ---- Password change state ----
   const [passwordForm, setPasswordForm] = useState({ newPassword: '', confirmPassword: '' });
   const [changingPassword, setChangingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
-  const [passwordSuccess, setPasswordSuccess] = useState('');
+  const [passwordToast, setPasswordToast] = useState(null);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // ---- Load existing preferences ----
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) return undefined;
 
+    let cancelled = false;
     const loadPrefs = async () => {
       setLoadingPrefs(true);
-      setPrefsError('');
+      setPrefsLoadError('');
+      setPrefsToast(null);
 
-      const { data, error: fetchError } = await supabase
+      const { data, error } = await supabase
         .from('user_preferences')
         .select('currency, budget_reset_day')
         .eq('user_id', userId)
         .maybeSingle();
 
-      if (fetchError) {
-        console.error('Failed loading preferences:', fetchError);
-        setPrefsError('Could not load preferences.');
+      if (cancelled) return;
+      if (error) {
+        console.error('Failed loading preferences:', error);
+        setPrefsLoadError('Preferences could not load.');
       } else if (data) {
-        setPrefs((prev) => ({
-          ...prev,
-          ...normalizePrefs(data),
-        }));
+        setPrefs((previous) => ({ ...previous, ...normalizePrefs(data) }));
       }
       setLoadingPrefs(false);
     };
 
     loadPrefs();
-  }, [userId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, prefsRetryKey]);
 
   const handlePrefsChange = (event) => {
     const { name, value } = event.target;
-    setPrefs((prev) => ({
-      ...prev,
-      [name]: name === 'budget_reset_day'
-        ? Number(value)
-        : value,
+    setPrefs((previous) => ({
+      ...previous,
+      [name]: value,
     }));
-    setPrefsSaved(false);
+    setPrefsToast(null);
   };
 
   const handlePrefsSubmit = async (event) => {
     event.preventDefault();
-
-    if (prefs.budget_reset_day < 1 || prefs.budget_reset_day > 28) {
-      setPrefsError('Budget reset day must be between 1 and 28.');
+    const resetDay = Number(prefs.budget_reset_day);
+    if (!Number.isInteger(resetDay) || resetDay < 1 || resetDay > 28) {
+      setPrefsToast({ tone: 'error', message: 'Budget reset day must be between 1 and 28.' });
       return;
     }
-    setSavingPrefs(true);
-    setPrefsError('');
-    setPrefsSaved(false);
 
-    const { error: upsertError } = await supabase
+    setSavingPrefs(true);
+    setPrefsToast(null);
+    const { error } = await supabase
       .from('user_preferences')
       .upsert(
         {
           user_id: userId,
           currency: prefs.currency,
-          budget_reset_day: prefs.budget_reset_day,
+          budget_reset_day: resetDay,
           monthly_budget: monthlyBudget,
         },
         { onConflict: 'user_id' }
       );
 
-    if (upsertError) {
-      console.error('Failed saving preferences:', upsertError);
-      setPrefsError('Could not save preferences. Please try again.');
+    if (error) {
+      console.error('Failed saving preferences:', error);
+      setPrefsToast({ tone: 'error', message: 'Could not save preferences. Please try again.' });
     } else {
-      setPrefsSaved(true);
-      if (typeof onPrefsSaved === 'function') onPrefsSaved(prefs);
+      setPrefsToast({ tone: 'success', message: 'Preferences saved.' });
+      if (typeof onPrefsSaved === 'function') {
+        onPrefsSaved({ ...prefs, budget_reset_day: resetDay });
+      }
     }
     setSavingPrefs(false);
   };
 
-  // ---- Password change ----
   const handlePasswordChange = (event) => {
     const { name, value } = event.target;
-    setPasswordForm((prev) => ({ ...prev, [name]: value }));
-    setPasswordSuccess('');
+    setPasswordForm((previous) => ({ ...previous, [name]: value }));
+    setPasswordToast(null);
   };
+
+  const passwordRequirements = getPasswordRequirements(passwordForm.newPassword);
+  const passwordIsValid = passwordRequirements.every((requirement) => requirement.valid);
+  const passwordsMatch =
+    passwordForm.confirmPassword.length > 0 &&
+    passwordForm.newPassword === passwordForm.confirmPassword;
+  const resetDay = Number(prefs.budget_reset_day);
+  const currentPeriod = Number.isInteger(resetDay) && resetDay >= 1 && resetDay <= 28
+    ? formatSettingsPeriod(resetDay)
+    : 'Enter a day from 1 to 28';
 
   const handlePasswordSubmit = async (event) => {
     event.preventDefault();
-
-    const passwordCheck = validatePassword(passwordForm.newPassword);
-    if (!passwordCheck.valid) {
-      setPasswordError(passwordCheck.message);
-      return;
-    }
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setPasswordError('Passwords do not match.');
+    if (!passwordIsValid || !passwordsMatch) {
+      setPasswordToast({
+        tone: 'error',
+        message: !passwordIsValid
+          ? 'Complete all password requirements before continuing.'
+          : 'Passwords do not match.',
+      });
       return;
     }
 
     setChangingPassword(true);
-    setPasswordError('');
-    setPasswordSuccess('');
-
-    const { error: updateError } = await supabase.auth.updateUser({
+    setPasswordToast(null);
+    const { error } = await supabase.auth.updateUser({
       password: passwordForm.newPassword,
     });
 
-    if (updateError) {
-      console.error('Failed changing password:', updateError);
-      setPasswordError('Could not update password. Please try again.');
+    if (error) {
+      console.error('Failed changing password:', error);
+      setPasswordToast({ tone: 'error', message: 'Could not update password. Please try again.' });
     } else {
-      setPasswordSuccess('Password updated successfully.');
+      setPasswordToast({ tone: 'success', message: 'Password updated successfully.' });
       setPasswordForm({ newPassword: '', confirmPassword: '' });
     }
     setChangingPassword(false);
   };
 
   return (
-    <div className="space-y-6">
-      {/* Preferences */}
-      <div className="dashboard-panel max-w-md w-full h-auto">
-        <h2 className="panel-title mb-5">Preferences</h2>
+    <div className="settings-page">
+      <ProfileCard onProfileSaved={onProfileSaved} />
 
-        {prefsError && (
-          <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
-            {prefsError}
+      <section className="dashboard-panel settings-section" aria-labelledby="preferences-title">
+        <h2 id="preferences-title" className="panel-title">Preferences</h2>
+        {prefsToast && (
+          <p
+            role={prefsToast.tone === 'error' ? 'alert' : 'status'}
+            className={`settings-toast settings-toast-${prefsToast.tone}`}
+          >
+            {prefsToast.message}
           </p>
-        )}
-
-        {!loadingPrefs && (
-          <div className="mb-4 rounded-2xl border border-slate-700/60 bg-slate-900/40 p-4 text-sm text-slate-400">
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-slate-200">
-              <span className="font-medium">Current preferences</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <span className="rounded-full bg-slate-700/60 px-3 py-1 text-white ring-1 ring-slate-600/50">Currency: {prefs.currency}</span>
-              <span className="rounded-full bg-slate-700/60 px-3 py-1 text-white ring-1 ring-slate-600/50">Budget reset day: {prefs.budget_reset_day}</span>
-            </div>
-          </div>
         )}
 
         {loadingPrefs ? (
-          <p className="text-sm text-slate-500">Loading preferences...</p>
+          <ListSkeleton rows={2} label="Loading preferences" />
+        ) : prefsLoadError ? (
+          <RetryState
+            message={prefsLoadError}
+            onRetry={() => setPrefsRetryKey((key) => key + 1)}
+          />
         ) : (
-          <form onSubmit={handlePrefsSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="currency" className="form-label">
-                Currency
-              </label>
-              <div className="relative">
-                <DollarSign className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <select
-                  id="currency"
-                  name="currency"
-                  value={prefs.currency}
-                  onChange={handlePrefsChange}
-                  className={`${inputClasses} appearance-none`}
-                >
-                  {CURRENCY_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="budget_reset_day" className="form-label">
-                Budget Reset Day
-              </label>
-              <p className="mb-2 text-xs text-white">
-                Day of month your budget period starts (1–28). Overview metrics and charts use this window.
-              </p>
-              <div className="relative">
-                <CalendarClock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="budget_reset_day"
-                  name="budget_reset_day"
-                  type="number"
-                  min="1"
-                  max="28"
-                  value={prefs.budget_reset_day}
-                  onChange={handlePrefsChange}
-                  className={inputClasses}
-                />
-              </div>
-            </div>
-
-            {prefsSaved && <p className="text-sm text-emerald-600">Preferences saved.</p>}
-
-            <button
-              type="submit"
-              disabled={savingPrefs}
-              className="btn-primary w-full"
+          <form onSubmit={handlePrefsSubmit} className="settings-form">
+            <Field
+              label="Currency"
+              id="currency"
+              hint="Changes how amounts are displayed; it does not convert existing amounts."
             >
-              {savingPrefs ? 'Saving...' : 'Save Preferences'}
+              <Select
+                id="currency"
+                name="currency"
+                value={prefs.currency}
+                onChange={handlePrefsChange}
+              >
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Budget period starts on day (1-28)" id="budget_reset_day">
+              <TextInput
+                id="budget_reset_day"
+                name="budget_reset_day"
+                type="number"
+                min="1"
+                max="28"
+                value={prefs.budget_reset_day}
+                onChange={handlePrefsChange}
+              />
+              <p className="settings-period-copy">Current period: {currentPeriod}</p>
+            </Field>
+
+            <button type="submit" disabled={savingPrefs} className="btn-primary">
+              {savingPrefs ? 'Saving…' : 'Save preferences'}
             </button>
           </form>
         )}
-      </div>
+      </section>
 
-      {/* Account */}
-      <div className="dashboard-panel max-w-md w-full h-auto">
-        <h2 className="panel-title mb-5">Account</h2>
-
-        {passwordError && (
-          <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
-            {passwordError}
+      <section className="dashboard-panel settings-section" aria-labelledby="security-title">
+        <h2 id="security-title" className="panel-title">Security</h2>
+        {passwordToast && (
+          <p
+            role={passwordToast.tone === 'error' ? 'alert' : 'status'}
+            className={`settings-toast settings-toast-${passwordToast.tone}`}
+          >
+            {passwordToast.message}
           </p>
         )}
-        {passwordSuccess && (
-          <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-600">{passwordSuccess}</p>
-        )}
 
-        <form onSubmit={handlePasswordSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="newPassword" className="mb-1 block text-sm font-medium text-white">
-              New Password
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
+        <form onSubmit={handlePasswordSubmit} className="settings-form">
+          <Field label="New password" id="newPassword">
+            <div className="password-input-wrap">
+              <Lock className="password-input-icon" aria-hidden="true" />
+              <TextInput
                 id="newPassword"
                 name="newPassword"
                 type={showNewPassword ? 'text' : 'password'}
                 value={passwordForm.newPassword}
                 onChange={handlePasswordChange}
-                placeholder="At least 8 characters"
-                className={inputClasses}
+                placeholder="Create a strong password"
+                autoComplete="new-password"
+                className="password-input"
               />
-              <p className="mt-1 text-xs text-white">{PASSWORD_REQUIREMENTS_MESSAGE}</p>
               <button
                 type="button"
-                onClick={() => setShowNewPassword((s) => !s)}
+                onClick={() => setShowNewPassword((visible) => !visible)}
                 aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                aria-pressed={showNewPassword}
+                className="password-visibility-button"
               >
-                {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showNewPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
               </button>
             </div>
-          </div>
+            <ul className="password-checklist" aria-label="Password requirements" aria-live="polite">
+              {passwordRequirements.map((requirement) => {
+                const RequirementIcon = requirement.valid ? Check : Circle;
+                return (
+                  <li
+                    key={requirement.label}
+                    className={requirement.valid ? 'password-checklist-item is-valid' : 'password-checklist-item'}
+                  >
+                    <RequirementIcon aria-hidden="true" />
+                    {requirement.label}
+                  </li>
+                );
+              })}
+            </ul>
+          </Field>
 
-          <div>
-            <label htmlFor="confirmPassword" className="mb-1 block text-sm font-medium text-white">
-              Confirm New Password
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
+          <Field label="Confirm new password" id="confirmPassword">
+            <div className="password-input-wrap">
+              <Lock className="password-input-icon" aria-hidden="true" />
+              <TextInput
                 id="confirmPassword"
                 name="confirmPassword"
                 type={showConfirmPassword ? 'text' : 'password'}
                 value={passwordForm.confirmPassword}
                 onChange={handlePasswordChange}
-                placeholder="Re-enter password"
-                className={inputClasses}
+                placeholder="Re-enter your new password"
+                autoComplete="new-password"
+                className="password-input"
               />
               <button
                 type="button"
-                onClick={() => setShowConfirmPassword((s) => !s)}
+                onClick={() => setShowConfirmPassword((visible) => !visible)}
                 aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                aria-pressed={showConfirmPassword}
+                className="password-visibility-button"
               >
-                {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showConfirmPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
               </button>
             </div>
-          </div>
+            {passwordForm.confirmPassword && (
+              <p className={`password-match-copy ${passwordsMatch ? 'is-valid' : ''}`}>
+                {passwordsMatch ? 'Passwords match.' : 'Passwords do not match.'}
+              </p>
+            )}
+          </Field>
 
-        <button
-          type="submit"
-          disabled={changingPassword}
-          className="btn-primary w-full"
-        >
-          {changingPassword ? 'Updating...' : 'Change Password'}
-        </button>
+          <button
+            type="submit"
+            disabled={changingPassword || !passwordIsValid || !passwordsMatch}
+            className="btn-primary"
+          >
+            {changingPassword ? 'Updating…' : 'Change password'}
+          </button>
         </form>
-      </div>
+      </section>
     </div>
   );
 }
 
 export default Settings;
-

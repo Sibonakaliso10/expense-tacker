@@ -6,110 +6,134 @@
 // Props: 
 //   transactions - the array already fetched by Dashboard for this user 
 //   userId       - the logged-in user's id (session.user.id) 
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { Wallet, Target, RotateCcw, Info, Pencil, Trash2 } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { CATEGORY_OPTIONS, CATEGORY_COLORS } from '../constants';
-import { formatCurrency } from './formatCurrency';
+import { CATEGORY_OPTIONS } from '../constants';
+import { formatMoney } from '../lib/money';
 import {
   filterTransactionsByBudgetPeriod,
+  getBudgetPeriod,
+  getBudgetPeriodFromStartKey,
+  getPreviousBudgetPeriod,
   formatBudgetPeriodLabel,
+  isDateInBudgetPeriod,
 } from '../utils/budgetPeriod';
 import { getTodayDateInputValue } from '../utils/dateUtils';
+import { calculateAccountTotals } from '../utils/accountBalances';
 import EmptyState from './EmptyState';
 import ConfirmDialog from './ConfirmDialog';
+import {
+  Badge,
+  Button,
+  DateInput,
+  Field,
+  MoneyInput,
+  Section,
+  Select,
+  TextInput,
+} from './ui';
+import { ListSkeleton, RetryState, UndoToast } from './AsyncStates';
 
-
-
-const inputClasses = 'input-field input-field-icon';
-
-const SECTION_INFO = {
-  setBudget:
-    'Set a spending limit for one category this month. Optional rollover carries unused budget into next month.',
-  progress:
-    'Shows how much you spent in each category vs your limit for the current budget period.',
-  history:
-    'A record of category budgets you have saved in past months, including whether rollover was on.',
-  newGoal:
-    'Create a savings target (for example R2,000 by year-end). Money stays in your real bank; this only tracks progress.',
-  goalProgress:
-    'After you deposit money in your bank, add that amount here to update progress toward your goal.',
-};
-
-function InfoTip({ infoKey, label }) {
-  const [open, setOpen] = useState(false);
-  const tipRef = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-
-    const onPointerDown = (event) => {
-      if (tipRef.current && !tipRef.current.contains(event.target)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
-
+function SectionHeading({ title, description, as: Tag = 'h2', className = 'panel-title', wrapperClassName = 'mb-5' }) {
   return (
-    <span ref={tipRef} className="relative inline-flex">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label={`About ${label}`}
-        aria-expanded={open}
-        className="rounded-full p-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
-      >
-        <Info className="h-3.5 w-3.5" />
-      </button>
-      {open && (
-        <span
-          role="tooltip"
-          className="absolute left-0 top-full z-20 mt-2 w-64 rounded-xl border border-slate-600/60 bg-slate-900 px-3 py-2.5 text-xs leading-relaxed text-white shadow-xl shadow-black/30"
-        >
-          {SECTION_INFO[infoKey]}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function SectionHeading({ title, infoKey, as: Tag = 'h2', className = 'panel-title', wrapperClassName = 'mb-5' }) {
-  return (
-    <div className={`flex items-center gap-1.5 ${wrapperClassName}`}>
-      <Tag className={`${className} mb-0`}>{title}</Tag>
-      <InfoTip infoKey={infoKey} label={title} />
+    <div className={wrapperClassName}>
+      <Tag className={`${className} mb-1`}>{title}</Tag>
+      {description && <p className="panel-subtitle">{description}</p>}
     </div>
   );
 }
 
+function formatHistoryPeriod(startKey) {
+  const period = getBudgetPeriodFromStartKey(startKey);
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    year: 'numeric',
+  }).format(period.startInclusive);
+}
 
-function getMonthKey(date = new Date()) {
-  const d = new Date(date.getFullYear(), date.getMonth(), 1);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}-01`;
-} 
+function getBudgetPeriodSpent(category, period, transactions) {
+  return transactions
+    .filter((transaction) =>
+      transaction.category === category &&
+      isDateInBudgetPeriod(transaction.date, period)
+    )
+    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+}
 
-function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 }) {
+function getEffectiveBudgetLimit(category, periodStartKey, history, transactions, resetDay, seen = new Set()) {
+  const budget = history.find((row) => row.category === category && row.month === periodStartKey);
+  if (!budget || seen.has(periodStartKey)) return Number(budget?.amount || 0);
+  seen.add(periodStartKey);
 
-    const currentMonth = useMemo(() => getMonthKey(), []);
-    const periodLabel = useMemo(
-      () => formatBudgetPeriodLabel(budgetResetDay),
+  const period = getBudgetPeriodFromStartKey(periodStartKey);
+  const previous = getPreviousBudgetPeriod(resetDay, period.startInclusive);
+  const previousBudget = history.find(
+    (row) => row.category === category && row.month === previous.startKey
+  );
+  const rollover = previousBudget?.rollover_enabled
+    ? Math.max(
+        0,
+        getEffectiveBudgetLimit(category, previous.startKey, history, transactions, resetDay, seen) -
+          getBudgetPeriodSpent(category, previous, transactions)
+      )
+    : 0;
+
+  return Number(budget.amount || 0) + rollover;
+}
+
+function getDaysUntilDate(dateKey, referenceDate = new Date()) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const target = Date.UTC(year, month - 1, day);
+  const today = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  return Math.round((target - today) / 86_400_000);
+}
+
+function formatGoalDate(dateKey) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(year, month - 1, day));
+}
+
+function Budgets({
+  currency = 'SZL',
+  transactions,
+  userId,
+  budgetResetDay = 1,
+  monthlyBudget,
+  onSaveMonthlyBudget,
+  savingMonthlyBudget,
+  accounts = [],
+  incomeEntries = [],
+  goalContributions = [],
+  goalContributionError = '',
+  transactionsLoadError = '',
+  referenceDataLoadError = '',
+  loading: dashboardLoading = false,
+  onRetry,
+  onGoalContributionsChange,
+  onGoalContributionRecorded,
+}) {
+    const currentPeriod = useMemo(() => getBudgetPeriod(budgetResetDay), [budgetResetDay]);
+    const previousPeriod = useMemo(
+      () => getPreviousBudgetPeriod(budgetResetDay),
       [budgetResetDay]
     );
+    const periodLabel = useMemo(() => formatBudgetPeriodLabel(budgetResetDay), [budgetResetDay]);
     const periodTransactions = useMemo(
       () => filterTransactionsByBudgetPeriod(transactions, budgetResetDay),
       [transactions, budgetResetDay]
+    );
+    const accountTotals = useMemo(
+      () => calculateAccountTotals(accounts, incomeEntries, transactions, goalContributions),
+      [accounts, incomeEntries, transactions, goalContributions]
     );
     
     const [budgets, setBudgets] = useState([]);
@@ -117,9 +141,18 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
     const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [loadError, setLoadError] = useState('');
+    const [retryKey, setRetryKey] = useState(0);
+    const [suggestedCarryovers, setSuggestedCarryovers] = useState([]);
+    const [acknowledgedCarryovers, setAcknowledgedCarryovers] = useState([]);
+    const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
+    const [overallSheetOpen, setOverallSheetOpen] = useState(false);
+    const [overallDraft, setOverallDraft] = useState('');
+    const [savingOverallBudget, setSavingOverallBudget] = useState(false);
+    const [overallBudgetError, setOverallBudgetError] = useState('');
     
     const [budgetForm, setBudgetForm] = useState({ 
-        category: CATEGORY_OPTIONS[0], 
+        category: '',
         amount: '', 
         rollover_enabled: false, 
     }); 
@@ -128,43 +161,151 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
     const [goalForm, setGoalForm] = useState({ 
         name: '', 
         target_amount: '', 
-        target_date: '', 
+        target_date: getTodayDateInputValue(),
+        has_target_date: true,
     }); 
     const [savingGoal, setSavingGoal] = useState(false);
     // Per-goal contribution drafts: { [goalId]: '100' }
     const [contributionDrafts, setContributionDrafts] = useState({});
+    const [contributionAccountDrafts, setContributionAccountDrafts] = useState({});
+    const [activeContributionGoalId, setActiveContributionGoalId] = useState(null);
+    const [contributionError, setContributionError] = useState('');
     const [savingContributionId, setSavingContributionId] = useState(null);
     const [editingGoalId, setEditingGoalId] = useState(null);
-    const [goalEditDraft, setGoalEditDraft] = useState({ name: '', target_amount: '' });
+    const [goalEditDraft, setGoalEditDraft] = useState({
+      name: '',
+      target_amount: '',
+      target_date: getTodayDateInputValue(),
+      has_target_date: false,
+    });
     const [savingGoalEditId, setSavingGoalEditId] = useState(null);
     const [confirmAction, setConfirmAction] = useState(null); 
+    const [undoAction, setUndoAction] = useState(null);
+    const [undoingDelete, setUndoingDelete] = useState(false);
     
-  // ---- Load budgets, goals, and recent history ---- 
-  useEffect(() => { 
-    if (!userId) return; 
-    
-    const load = async () => { 
-      setLoading(true); 
-      setError(''); 
-      
-      const [budgetRes, goalRes, historyRes] = await Promise.all([ 
-        supabase.from('budgets').select('*').eq('user_id', userId).eq('month', currentMonth), 
-        supabase.from('budget_goals').select('*').eq('user_id', userId).order('created_at', {ascending: false }), 
-        supabase.from('budgets').select('*').eq('user_id', userId).order('month', { ascending: false }).limit(60), 
-      ]); 
-      
-      if (budgetRes.error || goalRes.error || historyRes.error) { 
-        setError('Could not load budget data. Please try again.'); 
-      } else { 
-        setBudgets(budgetRes.data || []); 
-        setGoals(goalRes.data || []); 
-        setHistory(historyRes.data || []); 
-      } 
-      setLoading(false); 
-    }; 
-    
-    load(); 
-  }, [userId, currentMonth]); 
+  useEffect(() => {
+    if (!userId) return;
+
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      setLoadError('');
+
+      const [budgetRes, goalRes, historyRes] = await Promise.all([
+        supabase.from('budgets').select('*').eq('user_id', userId).eq('month', currentPeriod.startKey),
+        supabase.from('budget_goals').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+        supabase.from('budgets').select('*').eq('user_id', userId).order('month', { ascending: false }).limit(60),
+      ]);
+
+      if (budgetRes.error || goalRes.error || historyRes.error) {
+        if (!cancelled) {
+          setLoadError('Budget data could not load.');
+          setLoading(false);
+        }
+        return;
+      }
+
+      let currentBudgets = budgetRes.data || [];
+      let historicalBudgets = historyRes.data || [];
+      const today = new Date();
+      const legacyCurrentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
+      const legacyRows = currentPeriod.startKey === legacyCurrentMonth
+        ? []
+        : historicalBudgets.filter((row) =>
+            row.month === legacyCurrentMonth &&
+            !currentBudgets.some((budget) => budget.category === row.category)
+          );
+      const migratedRows = [];
+
+      for (const row of legacyRows) {
+        const { data, error: migrationError } = await supabase
+          .from('budgets')
+          .update({ month: currentPeriod.startKey })
+          .eq('id', row.id)
+          .eq('user_id', userId)
+          .select()
+          .maybeSingle();
+
+        if (migrationError) {
+          console.error('Failed updating a legacy budget period:', migrationError);
+          if (!cancelled) setLoadError('Existing budgets could not be updated for this period.');
+          continue;
+        }
+        if (data) migratedRows.push(data);
+      }
+
+      if (migratedRows.length > 0) {
+        const migratedIds = new Set(migratedRows.map((row) => row.id));
+        currentBudgets = [...currentBudgets, ...migratedRows];
+        historicalBudgets = [
+          ...migratedRows,
+          ...historicalBudgets.filter((row) => !migratedIds.has(row.id)),
+        ];
+      }
+      const priorBudgets = historicalBudgets.filter((budget) => budget.month === previousPeriod.startKey);
+      const missingCategories = priorBudgets.filter(
+        (prior) => !currentBudgets.some((budget) => budget.category === prior.category)
+      );
+      let carriedBudgets = [];
+
+      if (missingCategories.length > 0) {
+        const { data, error: carryError } = await supabase
+          .from('budgets')
+          .upsert(
+            missingCategories.map((budget) => ({
+              user_id: userId,
+              category: budget.category,
+              amount: budget.amount,
+              month: currentPeriod.startKey,
+              rollover_enabled: Boolean(budget.rollover_enabled),
+            })),
+            { onConflict: 'user_id,category,month' }
+          )
+          .select();
+
+        if (carryError) {
+          console.error('Failed carrying budgets into the current period:', carryError);
+          if (!cancelled) setLoadError('Budgets could not be carried into this period.');
+        } else {
+          carriedBudgets = data || [];
+        }
+      }
+
+      if (!cancelled) {
+        setBudgets([...currentBudgets, ...carriedBudgets]);
+        setGoals(goalRes.data || []);
+        setHistory([...carriedBudgets, ...historicalBudgets]);
+        setSuggestedCarryovers(
+          missingCategories.map(({ category, amount }) => ({ category, amount }))
+        );
+        setLoading(false);
+      }
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, currentPeriod.startKey, previousPeriod.startKey, retryKey]);
+
+  useEffect(() => {
+    if (!budgetSheetOpen && !overallSheetOpen && activeContributionGoalId == null) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setBudgetSheetOpen(false);
+        setOverallSheetOpen(false);
+        setActiveContributionGoalId(null);
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [budgetSheetOpen, overallSheetOpen, activeContributionGoalId]);
   
   // ---- Spend per category for the current budget period ---- 
   const spentByCategory = useMemo(() => { 
@@ -174,39 +315,51 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
     }); 
     return totals; 
   }, [periodTransactions]); 
+  const totalPeriodSpend = useMemo(
+    () => periodTransactions.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0),
+    [periodTransactions]
+  );
+  const overallLeft = monthlyBudget == null ? null : Number(monthlyBudget) - totalPeriodSpend;
   
-  // ---- Rollover: one month back only (per Phase 1 read-time design) ---- 
-  const rolloverByCategory = useMemo(() => { 
-        const rollovers = {}; 
-        const prevMonthDate = new Date(currentMonth); 
-        prevMonthDate.setMonth(prevMonthDate.getMonth() - 1); 
-        const prevMonthKey = getMonthKey(prevMonthDate); 
-        const prevMonthPrefix = prevMonthKey.slice(0, 7); 
-        
-    budgets.forEach((b) => { 
-      if (!b.rollover_enabled) return; 
-      const prevBudget = history.find((h) => h.category === b.category && h.month === prevMonthKey); 
-      if (!prevBudget) return; 
-      
-      const prevSpent = transactions.filter((t) => t.category === b.category && t.date && t.date.startsWith(prevMonthPrefix)).reduce((sum, t) => sum + Number(t.amount || 0), 0); 
-      
-      rollovers[b.category] = Number(prevBudget.amount) - prevSpent; 
-    }); 
-    
-    return rollovers; 
-  }, [budgets, history, transactions, currentMonth]); 
+  const rolloverByCategory = useMemo(() => {
+    const rollovers = {};
+    budgets.forEach((budget) => {
+      const effectiveLimit = getEffectiveBudgetLimit(
+        budget.category,
+        budget.month,
+        history,
+        transactions,
+        budgetResetDay
+      );
+      rollovers[budget.category] = Math.max(0, effectiveLimit - Number(budget.amount));
+    });
+
+    return rollovers;
+  }, [budgets, history, transactions, budgetResetDay]);
   
   // ---- Handlers: budget form ---- 
   const handleBudgetFormChange = (event) => { 
     const { name, value, type, checked } = event.target; 
     setBudgetForm((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value })); 
+    setError('');
   }; 
+
+  const openNewBudgetSheet = () => {
+    setBudgetForm({ category: '', amount: '', rollover_enabled: false });
+    setError('');
+    setBudgetSheetOpen(true);
+  };
   
   const handleBudgetSubmit = async (event) => { 
     event.preventDefault(); 
     
-    if (!budgetForm.amount || Number(budgetForm.amount) <= 0) { 
-      setError('Enter a budget amount greater than 0.'); 
+    if (!budgetForm.category) {
+      setError('Choose a category.');
+      return;
+    }
+
+    if (!Number.isFinite(Number(budgetForm.amount)) || Number(budgetForm.amount) <= 0) {
+      setError('Enter a budget amount greater than 0.');
       return; 
     } 
     
@@ -220,7 +373,7 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
           user_id: userId, 
           category: budgetForm.category, 
           amount: parseFloat(budgetForm.amount), 
-          month: currentMonth, 
+          month: currentPeriod.startKey,
           rollover_enabled: budgetForm.rollover_enabled,
         }, 
         { onConflict: 'user_id,category,month' } 
@@ -231,25 +384,56 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
       console.error('Failed saving budget:', upsertError); 
       setError('Could not save budget. Please try again.'); 
     } else if (data && data.length > 0) { 
-      setBudgets((prev) => [...prev.filter((b) => b.category !== budgetForm.category), data[0]]); 
-      setBudgetForm({ category: CATEGORY_OPTIONS[0], amount: '', rollover_enabled: false }); 
+      setBudgets((prev) => [...prev.filter((b) => b.category !== budgetForm.category), data[0]]);
+      setHistory((prev) => [data[0], ...prev.filter((row) => row.id !== data[0].id)]);
+      setAcknowledgedCarryovers((prev) => [...prev, budgetForm.category]);
+      setBudgetForm({ category: '', amount: '', rollover_enabled: false });
+      setBudgetSheetOpen(false);
     } 
     setSavingBudget(false); 
   }; 
+
+  const handleSaveOverallBudget = async (event) => {
+    event.preventDefault();
+    const amount = Number(overallDraft);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setOverallBudgetError('Enter an overall limit greater than zero.');
+      return;
+    }
+
+    setSavingOverallBudget(true);
+    setOverallBudgetError('');
+    const saved = await onSaveMonthlyBudget(amount);
+    if (saved) {
+      setOverallSheetOpen(false);
+    } else {
+      setOverallBudgetError('Could not save the overall limit. Please try again.');
+    }
+    setSavingOverallBudget(false);
+  };
   
   // ---- Handlers: goal form ---- 
   const handleGoalFormChange = (event) => { 
-    const { name, value } = event.target; 
-    setGoalForm((prev) => ({ ...prev, [name]: value })); 
+    const { name, value, type, checked } = event.target;
+    setGoalForm((prev) => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
   }; 
   
   const handleGoalSubmit = async (event) => { 
     event.preventDefault(); 
     
-    if (!goalForm.name || !goalForm.target_amount) { 
-      setError('Enter a goal name and target amount.'); 
+    const name = goalForm.name.trim();
+    const targetAmount = Number(goalForm.target_amount);
+    if (!name || !Number.isFinite(targetAmount) || targetAmount <= 0) {
+      setError('Enter a goal name and a target greater than zero.');
       return; 
     } 
+    if (goalForm.has_target_date && !goalForm.target_date) {
+      setError('Choose a target date or select no target date.');
+      return;
+    }
     
     setSavingGoal(true); 
     setError(''); 
@@ -259,9 +443,9 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
       .insert([ 
         { 
           user_id: userId, 
-          name: goalForm.name, 
-          target_amount: parseFloat(goalForm.target_amount), 
-          target_date: goalForm.target_date || null, 
+          name,
+          target_amount: targetAmount,
+          target_date: goalForm.has_target_date ? goalForm.target_date : null,
           current_amount: 0,
         }, 
       ]) 
@@ -272,7 +456,12 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
       setError('Could not create goal. Please try again.'); 
     } else if (data && data.length > 0) { 
       setGoals((prev) => [data[0], ...prev]); 
-      setGoalForm({ name: '', target_amount: '', target_date: '' }); 
+      setGoalForm({
+        name: '',
+        target_amount: '',
+        target_date: getTodayDateInputValue(),
+        has_target_date: true,
+      });
     } 
     setSavingGoal(false); 
   };
@@ -281,37 +470,65 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
     setContributionDrafts((prev) => ({ ...prev, [goalId]: value }));
   };
 
+  const openContributionSheet = (goalId) => {
+    setContributionDrafts((prev) => ({ ...prev, [goalId]: '' }));
+    setContributionAccountDrafts((prev) => ({ ...prev, [goalId]: '' }));
+    setContributionError('');
+    setActiveContributionGoalId(goalId);
+  };
+
   const handleAddContribution = async (goalId) => {
-    const raw = contributionDrafts[goalId];
-    const amount = parseFloat(raw);
+    const amount = Math.round(Number(contributionDrafts[goalId]) * 100) / 100;
+    const accountId = contributionAccountDrafts[goalId];
 
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Enter a contribution amount greater than 0.');
+      setContributionError('Enter a contribution amount greater than zero.');
+      return;
+    }
+
+    if (!accountId) {
+      setContributionError('Choose an account for this contribution.');
       return;
     }
 
     const goal = goals.find((g) => g.id === goalId);
-    if (!goal) return;
-
-    const current = Number(goal.current_amount || 0);
-    const nextAmount = Math.round((current + amount) * 100) / 100;
+    const account = accounts.find((item) => item.id === accountId);
+    const balance = accountTotals[accountId]?.balance;
+    if (!goal || !account || balance == null) {
+      setContributionError('Choose an available account and try again.');
+      return;
+    }
+    if (amount > balance) {
+      setContributionError('The contribution is greater than the selected account balance.');
+      return;
+    }
 
     setSavingContributionId(goalId);
-    setError('');
+    setContributionError('');
 
-    const { data, error: updateError } = await supabase
-      .from('budget_goals')
-      .update({ current_amount: nextAmount })
-      .eq('id', goalId)
-      .eq('user_id', userId)
-      .select();
+    const { data, error: contributionSaveError } = await supabase.rpc(
+      'record_goal_contribution',
+      {
+        p_goal_id: goalId,
+        p_account_id: accountId,
+        p_amount: amount,
+      }
+    );
 
-    if (updateError) {
-      console.error('Failed updating goal progress:', updateError);
-      setError('Could not update goal progress. Please try again.');
-    } else if (data && data.length > 0) {
-      setGoals((prev) => prev.map((g) => (g.id === goalId ? data[0] : g)));
+    if (contributionSaveError) {
+      console.error('Failed recording goal contribution:', contributionSaveError);
+      setContributionError(
+        contributionSaveError.message?.includes('Insufficient account balance')
+          ? 'The account balance changed. Enter a smaller contribution.'
+          : 'Could not save this contribution. Check that supabase/goal-contributions.sql is installed.'
+      );
+    } else if (data?.goal && data?.contribution) {
+      setGoals((prev) => prev.map((item) => (item.id === goalId ? data.goal : item)));
+      onGoalContributionRecorded?.(data.contribution);
       setContributionDrafts((prev) => ({ ...prev, [goalId]: '' }));
+      setActiveContributionGoalId(null);
+    } else {
+      setContributionError('The contribution could not be confirmed. Please refresh and check the account balance.');
     }
 
     setSavingContributionId(null);
@@ -324,7 +541,7 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
       rollover_enabled: Boolean(budget.rollover_enabled),
     });
     setError('');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setBudgetSheetOpen(true);
   };
 
   const startEditGoal = (goal) => {
@@ -332,15 +549,21 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
     setGoalEditDraft({
       name: goal.name || '',
       target_amount: String(goal.target_amount ?? ''),
+      target_date: goal.target_date || getTodayDateInputValue(),
+      has_target_date: Boolean(goal.target_date),
     });
   };
 
   const handleSaveGoalEdit = async (goalId) => {
     const name = goalEditDraft.name.trim();
-    const target = parseFloat(goalEditDraft.target_amount);
+    const target = Number(goalEditDraft.target_amount);
 
     if (!name || !Number.isFinite(target) || target <= 0) {
       setError('Enter a valid goal name and target amount.');
+      return;
+    }
+    if (goalEditDraft.has_target_date && !goalEditDraft.target_date) {
+      setError('Choose a target date or select no target date.');
       return;
     }
 
@@ -349,7 +572,11 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
 
     const { data, error: updateError } = await supabase
       .from('budget_goals')
-      .update({ name, target_amount: target })
+      .update({
+        name,
+        target_amount: target,
+        target_date: goalEditDraft.has_target_date ? goalEditDraft.target_date : null,
+      })
       .eq('id', goalId)
       .eq('user_id', userId)
       .select();
@@ -368,7 +595,7 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
   const handleConfirmAction = async () => {
     if (!confirmAction) return;
 
-    const { type, id } = confirmAction;
+    const { type, row } = confirmAction;
     setConfirmAction(null);
     setError('');
 
@@ -376,7 +603,7 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
       const { error: deleteError } = await supabase
         .from('budgets')
         .delete()
-        .eq('id', id)
+        .eq('id', row.id)
         .eq('user_id', userId);
 
       if (deleteError) {
@@ -385,16 +612,35 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
         return;
       }
 
-      setBudgets((prev) => prev.filter((b) => b.id !== id));
-      setHistory((prev) => prev.filter((h) => h.id !== id));
+      setBudgets((prev) => prev.filter((b) => b.id !== row.id));
+      setHistory((prev) => prev.filter((h) => h.id !== row.id));
+      setUndoAction({
+        message: `${row.category} budget deleted.`,
+        restore: async () => {
+          const { data, error: restoreError } = await supabase
+            .from('budgets')
+            .insert([{ ...row, user_id: userId }])
+            .select()
+            .single();
+          if (restoreError) {
+            console.error('Failed restoring category budget:', restoreError);
+            setError('Could not undo budget deletion. Please retry.');
+            return false;
+          }
+          setBudgets((prev) => [...prev.filter((item) => item.id !== data.id), data]);
+          setHistory((prev) => [...prev.filter((item) => item.id !== data.id), data]);
+          return true;
+        },
+      });
       return;
     }
 
     if (type === 'goal') {
+      const relatedContributions = goalContributions.filter((item) => item.goal_id === row.id);
       const { error: deleteError } = await supabase
         .from('budget_goals')
         .delete()
-        .eq('id', id)
+        .eq('id', row.id)
         .eq('user_id', userId);
 
       if (deleteError) {
@@ -403,355 +649,487 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
         return;
       }
 
-      setGoals((prev) => prev.filter((g) => g.id !== id));
-      if (editingGoalId === id) setEditingGoalId(null);
+      setGoals((prev) => prev.filter((g) => g.id !== row.id));
+      onGoalContributionsChange?.(goalContributions.map((item) =>
+        item.goal_id === row.id ? { ...item, goal_id: null } : item
+      ));
+      if (editingGoalId === row.id) setEditingGoalId(null);
+      let goalRestored = false;
+      setUndoAction({
+        message: `${row.name} deleted.`,
+        restore: async () => {
+          if (!goalRestored) {
+            const { error: restoreError } = await supabase
+              .from('budget_goals')
+              .insert([{ ...row, user_id: userId }]);
+            if (restoreError) {
+              console.error('Failed restoring savings goal:', restoreError);
+              setError('Could not undo goal deletion. Please retry.');
+              return false;
+            }
+            goalRestored = true;
+            setGoals((prev) => [...prev.filter((item) => item.id !== row.id), row]);
+          }
+          if (relatedContributions.length) {
+            const { data, error: contributionRestoreError } = await supabase
+              .from('goal_contributions')
+              .update({ goal_id: row.id })
+              .eq('user_id', userId)
+              .in('id', relatedContributions.map((item) => item.id))
+              .select('id');
+            if (contributionRestoreError) {
+              console.error('Failed reconnecting goal contributions:', contributionRestoreError);
+              setError('The goal was restored, but its contribution history could not be reconnected. Retry Undo.');
+              return false;
+            }
+            const restoredIds = new Set((data || []).map((item) => item.id));
+            onGoalContributionsChange?.(goalContributions.map((item) =>
+              restoredIds.has(item.id) ? { ...item, goal_id: row.id } : item
+            ));
+          }
+          setError('');
+          return true;
+        },
+      });
     }
   };
+
+  const runUndo = async () => {
+    if (!undoAction || undoingDelete) return;
+    setUndoingDelete(true);
+    const restored = await undoAction.restore();
+    if (restored) setUndoAction(null);
+    setUndoingDelete(false);
+  };
+
+  const activeContributionGoal = goals.find((goal) => goal.id === activeContributionGoalId);
+  const activeContributionAmount = Number(contributionDrafts[activeContributionGoalId] || 0);
+  const activeContributionAccountId = contributionAccountDrafts[activeContributionGoalId] || '';
+  const activeContributionAccount = accounts.find(
+    (account) => account.id === activeContributionAccountId
+  );
+  const activeContributionBalance = activeContributionAccount
+    ? accountTotals[activeContributionAccount.id]?.balance
+    : null;
+  const projectedContributionBalance = activeContributionBalance == null
+    ? null
+    : activeContributionBalance - activeContributionAmount;
   
-  if (loading) { 
-    return <p className="text-sm text-white">Loading budgets...</p>; 
-  } 
+  if (loading || dashboardLoading) {
+    return <ListSkeleton rows={5} label="Loading budgets" />;
+  }
+  if (
+    loadError ||
+    transactionsLoadError ||
+    referenceDataLoadError ||
+    goalContributionError
+  ) {
+    return (
+      <RetryState
+        message={loadError || transactionsLoadError || referenceDataLoadError || goalContributionError}
+        onRetry={
+          transactionsLoadError || referenceDataLoadError || goalContributionError
+            ? onRetry
+            : () => setRetryKey((key) => key + 1)
+        }
+      />
+    );
+  }
   
   return ( 
-    <div className="space-y-6"> 
-      {error && ( 
-        <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-sm text-rose-200"> 
-          {error} 
-        </p> 
-      )} 
-      
-      {/* Budget editor form */} 
-      <div className="dashboard-panel max-w-md w-full h-auto"> 
-        <SectionHeading title="Set Category Budget" infoKey="setBudget" />
-        <form onSubmit={handleBudgetSubmit} className="space-y-4"> 
-          <div> 
-            <label htmlFor="category" className="form-label"> 
-              Category 
-            </label> 
-            <select 
-              id="category" 
-              name="category" 
-              value={budgetForm.category} 
-              onChange={handleBudgetFormChange} 
-                className="input-field appearance-none" 
-            > 
-              {CATEGORY_OPTIONS.map((option) => ( 
-                <option key={option} value={option}> 
-                  {option} 
-                </option> 
-              ))} 
-            </select> 
-          </div> 
-          
-          <div> 
-            <label htmlFor="amount" className="form-label"> 
-              Monthly Amount 
-            </label> 
-            <div className="relative"> 
-              <Wallet className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /> 
-              <input 
-                id="amount" 
-                name="amount" 
-                type="number" 
-                step="0.01" 
-                min="0" 
-                value={budgetForm.amount} 
-                onChange={handleBudgetFormChange} 
-                placeholder="Enter amount"
-                className={inputClasses} 
-              /> 
-            </div> 
-          </div> 
-          
-          <label className="flex items-center gap-2 text-sm text-white"> 
-            <input 
-              type="checkbox" 
-              name="rollover_enabled" 
-              checked={budgetForm.rollover_enabled} 
-              onChange={handleBudgetFormChange} 
-              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-200" 
-            /> 
-            <RotateCcw className="h-4 w-4 text-white/80" /> 
-            Roll over unused amount to next month 
-          </label> 
-          
-          <button 
-            type="submit" 
-            disabled={savingBudget} 
-            className="btn-primary w-full disabled:opacity-60" 
-          > 
-            {savingBudget ? 'Saving...' : 'Save Budget'} 
-          </button> 
-        </form> 
-      </div> 
-      
-      {/* Current-period progress cards */} 
-      <section aria-label="Budget progress"> 
+    <div className="budgets-page space-y-6">
+      {undoAction && (
+        <UndoToast
+          message={undoAction.message}
+          onUndo={runUndo}
+          onDismiss={() => setUndoAction(null)}
+          undoing={undoingDelete}
+        />
+      )}
+      {error && (
+        <p role="alert" className="settings-toast settings-toast-error">
+          {error}
+        </p>
+      )}
+
+      <Section aria-label="Budget progress" className="budget-progress-section">
+        <div className="budget-section-heading">
+          <div>
+            <h1 className="panel-title">{periodLabel}</h1>
+            <p className="panel-subtitle">Track your overall and category limits for this period.</p>
+          </div>
+          <Button type="button" onClick={openNewBudgetSheet}>Set budget</Button>
+        </div>
+
+        <div className="budget-overall-row">
+          <div>
+            <p className="budget-category-name">Overall</p>
+            {monthlyBudget == null ? (
+              <p className="panel-muted">Set an overall limit to track total spending.</p>
+            ) : (
+              <p className={`budget-amount-line ${overallLeft < 0 ? 'budget-over-limit' : ''}`}>
+                {formatMoney(overallLeft, currency)} left of {formatMoney(monthlyBudget, currency)}
+              </p>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setOverallDraft(monthlyBudget == null ? '' : String(monthlyBudget));
+              setOverallBudgetError('');
+              setOverallSheetOpen(true);
+            }}
+          >
+            {monthlyBudget == null ? 'Set overall limit' : 'Edit overall limit'}
+          </Button>
+        </div>
+
+        {suggestedCarryovers
+          .filter((suggestion) => !acknowledgedCarryovers.includes(suggestion.category))
+          .map((suggestion) => (
+            <div key={suggestion.category} className="budget-carryover-prompt">
+              <p>{suggestion.category} had {formatMoney(suggestion.amount, currency)} last month. Keep it?</p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setAcknowledgedCarryovers((prev) => [...prev, suggestion.category])}
+                >
+                  Keep
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    const carried = budgets.find((budget) => budget.category === suggestion.category) || {
+                      category: suggestion.category,
+                      amount: suggestion.amount,
+                      rollover_enabled: false,
+                    };
+                    startEditBudget(carried);
+                  }}
+                >
+                  Change
+                </Button>
+              </div>
+            </div>
+          ))}
+
+        <div className="budget-category-list">
+          {budgets.length === 0 ? (
+            <EmptyState
+              className="budget-empty-state"
+              title="No category budgets yet"
+              description="Set a category limit to track spending during this period."
+              actionLabel="Set your first budget"
+              onAction={openNewBudgetSheet}
+            />
+          ) : (
+            budgets.map((budget) => {
+              const spent = spentByCategory[budget.category] || 0;
+              const rollover = rolloverByCategory[budget.category] || 0;
+              const limit = Number(budget.amount) + rollover;
+              const over = Math.max(0, spent - limit);
+              const percent = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
+
+              return (
+                <div key={budget.id} className="budget-category-row">
+                  <div className="budget-category-copy">
+                    <div className="budget-category-heading">
+                      <h3 className="budget-category-name">{budget.category}</h3>
+                      <div className="budget-row-actions">
+                        <button
+                          type="button"
+                          onClick={() => startEditBudget(budget)}
+                          className="budget-row-edit"
+                          aria-label={`Edit ${budget.category} budget`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmAction({ type: 'budget', row: budget, label: budget.category })}
+                          className="budget-row-delete"
+                          aria-label={`Delete ${budget.category} budget`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className={`budget-amount-line ${over > 0 ? 'budget-over-limit' : ''}`}>
+                      {formatMoney(spent, currency)} of {formatMoney(limit, currency)}
+                      {over > 0 && <span className="budget-over-copy">{formatMoney(over, currency)} over</span>}
+                    </p>
+                    <div
+                      className="budget-progress-track"
+                      role="progressbar"
+                      aria-label={`${budget.category} budget used`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={percent}
+                    >
+                      <div
+                        className={`budget-progress-fill ${over > 0 ? 'is-over' : ''}`}
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Section>
+
+      <Section aria-label="Budget history">
         <SectionHeading
-          title="This Period's Progress"
-          infoKey="progress"
+          title="Budget history"
+          description="Review category limits and spending from previous periods."
+        />
+        {history.length === 0 ? (
+          <EmptyState
+            title="No budget history yet"
+            description="Saved category budgets will appear here after you set a limit."
+          />
+        ) : (
+          <div className="budget-history-list">
+            {history.map((row) => {
+              const historyPeriod = getBudgetPeriodFromStartKey(row.month);
+              const spent = transactions
+                .filter((transaction) =>
+                  transaction.category === row.category &&
+                  isDateInBudgetPeriod(transaction.date, historyPeriod)
+                )
+                .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+
+              return (
+                <p key={row.id} className="budget-history-row">
+                  {formatHistoryPeriod(row.month)} · {row.category} · {formatMoney(row.amount, currency)} budget · {formatMoney(spent, currency)} spent
+                </p>
+              );
+            })}
+          </div>
+        )}
+      </Section>
+
+      {budgetSheetOpen && (
+        <div className="budget-sheet-backdrop" role="presentation" onClick={() => setBudgetSheetOpen(false)}>
+          <section
+            className="budget-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="category-budget-sheet-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="category-budget-sheet-title" className="panel-title">
+              {budgetForm.category && budgets.some((budget) => budget.category === budgetForm.category) ? 'Change budget' : 'Set budget'}
+            </h2>
+            <p className="panel-subtitle">Choose a category limit for {periodLabel}.</p>
+            <form onSubmit={handleBudgetSubmit} className="mt-5 space-y-4">
+              <Field label="Category" id="budget-category" error={error === 'Choose a category.' ? error : ''}>
+                <Select
+                  id="budget-category"
+                  name="category"
+                  value={budgetForm.category}
+                  onChange={handleBudgetFormChange}
+                  required
+                >
+                  <option value="">Choose a category</option>
+                  {CATEGORY_OPTIONS.map((category) => (
+                    <option key={category} value={category}>{category}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Limit" id="budget-amount" error={error.includes('budget amount') ? error : ''}>
+                <MoneyInput
+                  currency={currency}
+                  id="budget-amount"
+                  name="amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={budgetForm.amount}
+                  onChange={handleBudgetFormChange}
+                  placeholder="0.00"
+                  required
+                />
+              </Field>
+              <label className="budget-rollover-option">
+                <input
+                  type="checkbox"
+                  name="rollover_enabled"
+                  checked={budgetForm.rollover_enabled}
+                  onChange={handleBudgetFormChange}
+                />
+                <span>Add unspent amount to next month's limit</span>
+              </label>
+              {error && !error.includes('budget amount') && error !== 'Choose a category.' && (
+                <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setBudgetSheetOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={savingBudget}>{savingBudget ? 'Saving…' : 'Save budget'}</Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {overallSheetOpen && (
+        <div className="budget-sheet-backdrop" role="presentation" onClick={() => setOverallSheetOpen(false)}>
+          <section
+            className="budget-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="overall-budget-sheet-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="overall-budget-sheet-title" className="panel-title">Overall limit</h2>
+            <p className="panel-subtitle">This is the single overall limit shown on Overview and Budgets.</p>
+            <form onSubmit={handleSaveOverallBudget} className="mt-5 space-y-4">
+              <Field label="Overall limit" id="overall-budget-amount" error={overallBudgetError}>
+                <MoneyInput
+                  currency={currency}
+                  id="overall-budget-amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={overallDraft}
+                  onChange={(event) => {
+                    setOverallDraft(event.target.value);
+                    setOverallBudgetError('');
+                  }}
+                  placeholder="0.00"
+                  required
+                />
+              </Field>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setOverallSheetOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={savingOverallBudget || savingMonthlyBudget}>
+                  {savingOverallBudget || savingMonthlyBudget ? 'Saving…' : 'Save limit'}
+                </Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      
+      <div className="dashboard-panel max-w-md w-full h-auto">
+        <SectionHeading
+          title="New savings goal"
+          description="Contributions move from an account to your goal, not into expense totals."
+        />
+        <form onSubmit={handleGoalSubmit} className="space-y-4">
+          <Field label="Name" id="goal-name">
+            <TextInput
+              id="goal-name"
+              name="name"
+              value={goalForm.name}
+              onChange={handleGoalFormChange}
+              placeholder="e.g. Three-month emergency fund"
+              required
+            />
+          </Field>
+          <Field label="Target" id="target_amount">
+            <MoneyInput
+              currency={currency}
+              id="target_amount"
+              name="target_amount"
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={goalForm.target_amount}
+              onChange={handleGoalFormChange}
+              placeholder="0.00"
+              required
+            />
+          </Field>
+          <Field label="Target date" id="target_date" hint="Optional">
+            <DateInput
+              id="target_date"
+              name="target_date"
+              value={goalForm.target_date}
+              onChange={handleGoalFormChange}
+              min={getTodayDateInputValue()}
+              disabled={!goalForm.has_target_date}
+            />
+          </Field>
+          <label className="goal-no-date-option">
+            <input
+              type="checkbox"
+              name="has_target_date"
+              checked={!goalForm.has_target_date}
+              onChange={(event) =>
+                setGoalForm((previous) => ({
+                  ...previous,
+                  has_target_date: !event.target.checked,
+                }))
+              }
+            />
+            <span>No target date</span>
+          </label>
+          <Button type="submit" disabled={savingGoal} className="w-full">
+            {savingGoal ? 'Creating…' : 'Create goal'}
+          </Button>
+        </form>
+      </div>
+
+      <section aria-label="Goal progress">
+        <SectionHeading
+          title="Goal progress"
+          description="Track savings progress and add money from an account."
           as="h3"
           className="panel-heading"
         />
-        <p className="mb-3 text-sm text-white/70">{periodLabel}</p>
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-3 w-full"> 
-          {budgets.length === 0 ? ( 
-            <div className="md:col-span-3">
-              <EmptyState
-                title="No category budgets yet"
-                description="Set a category limit above to track spend vs budget for this period."
-              />
-            </div>
-          ) : ( 
-            budgets.map((b) => { 
-              const spent = spentByCategory[b.category] || 0; 
-              const rollover = rolloverByCategory[b.category] || 0; 
-              const available = Number(b.amount) + rollover; 
-              const pct = available > 0 ? Math.min(100, Math.round((spent / available) * 100)) : 0; 
-              const color = CATEGORY_COLORS[b.category] || '#6366f1'; 
-              
-              return ( 
-                <div 
-                  key={b.id} 
-                  className="dashboard-panel-inner flex flex-col justify-between" 
-                > 
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-medium text-white">{b.category}</h3>
-                    <div className="flex items-center gap-1">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
+        {goalContributionError && (
+          <p role="alert" className="mb-4 accounts-banner error-boundary">
+            {goalContributionError}
+          </p>
+        )}
+        {goals.length === 0 ? (
+          <EmptyState
+            className="goal-empty-state"
+            title="No goals yet."
+            description="Start with one you can finish in 3 months."
+          />
+        ) : (
+          <div className="goal-grid">
+            {goals.map((goal) => {
+              const saved = Number(goal.current_amount || 0);
+              const target = Number(goal.target_amount || 0);
+              const remaining = Math.max(0, target - saved);
+              const percent = target > 0
+                ? Math.min(100, Math.round((saved / target) * 100))
+                : 0;
+              const isComplete = target > 0 && saved >= target;
+              const daysUntilTarget = goal.target_date
+                ? getDaysUntilDate(goal.target_date)
+                : null;
+              const isOverdue = !isComplete && daysUntilTarget != null && daysUntilTarget < 0;
+              const perWeek = remaining / (Math.max(1, daysUntilTarget || 0) / 7);
+              const isSavingThis = savingContributionId === goal.id;
+              const isEditing = editingGoalId === goal.id;
+              const isSavingEdit = savingGoalEditId === goal.id;
+
+              return (
+                <article key={goal.id} className="goal-card">
+                  <div className="goal-card-heading">
+                    <h3 className="goal-name">{goal.name}</h3>
+                    <div className="budget-row-actions">
                       <button
                         type="button"
-                        onClick={() => startEditBudget(b)}
-                        className="rounded-lg p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white"
-                        aria-label={`Edit ${b.category} budget`}
+                        onClick={() => (isEditing ? setEditingGoalId(null) : startEditGoal(goal))}
+                        className="budget-row-edit"
+                        aria-label={isEditing ? `Cancel editing ${goal.name}` : `Edit ${goal.name}`}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmAction({
-                            type: 'budget',
-                            id: b.id,
-                            label: b.category,
-                          })
-                        }
-                        className="rounded-lg p-1.5 text-white/60 transition hover:bg-rose-500/15 hover:text-rose-300"
-                        aria-label={`Delete ${b.category} budget`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-2xl font-semibold text-white"> 
-                    {formatCurrency(spent, currency)}{' '} 
-                    <span className="text-sm font-normal text-white/70">{formatCurrency(available, currency)}</span> 
-                  </p>
-                  <p className="mt-1 text-xs text-white/55">Spent / available</p>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-700/60"> 
-                    <div 
-                      className="h-full rounded-full" 
-                      style={{ width: `${pct}%`, backgroundColor: pct >= 100 ? '#f43f5e' : color }} 
-                    /> 
-                  </div> 
-                  {b.rollover_enabled && rollover !== 0 && ( 
-                    <p className="mt-2 text-xs text-white/70"> 
-                      Includes {rollover >= 0 ? '+' : ''} 
-                      {formatCurrency(rollover, currency)} rolled over 
-                    </p> 
-                  )} 
-                </div> 
-              ); 
-            }) 
-          )} 
-        </div> 
-      </section> 
-      
-      {/* Multi-month history table */} 
-      <section aria-label="Budget history" className="dashboard-panel overflow-hidden">
-        <div className="border-b border-slate-700/60 px-6 py-4">
-          <SectionHeading title="Budget History" infoKey="history" className="panel-title" wrapperClassName="mb-0" />
-        </div>
-        <div className="overflow-x-auto"> 
-          <table className="w-full text-left text-sm"> 
-            <thead> 
-              <tr className="bg-slate-900/40 text-xs uppercase tracking-wider text-white"> 
-                <th scope="col" className="px-6 py-3 font-medium">Month</th> 
-                <th scope="col" className="px-6 py-3 font-medium">Category</th> 
-                <th scope="col" className="px-6 py-3 font-medium">Budgeted</th> 
-                <th scope="col" className="px-6 py-3 font-medium">Rollover</th> 
-              </tr> 
-            </thead> 
-            <tbody> 
-              {history.length === 0 ? ( 
-                <tr> 
-                  <td colSpan={4} className="px-6 py-4 text-white/70"> 
-                    No history yet. 
-                  </td> 
-                </tr> 
-              ) : ( 
-                history.map((row) => ( 
-                  <tr key={row.id} className="border-slate-700/40 last:border-0 hover:bg-slate-700/40"> 
-                    <td className="px-6 py-3 text-white/80">{row.month}</td> 
-                    <td className="px-6 py-3"> 
-                      <span 
-                        className="rounded-full px-2.5 py-1 text-xs font-medium" 
-                        style={{ 
-                          backgroundColor: `${CATEGORY_COLORS[row.category] || '#94a3b8'}1A`, 
-                          color: CATEGORY_COLORS[row.category] || '#475569', 
-                        }} 
-                      > 
-                        {row.category} 
-                      </span> 
-                    </td> 
-                    <td className="px-6 py-3 text-white">{formatCurrency(row.amount, currency)}</td> 
-                    <td className="px-6 py-3 text-white/80">{row.rollover_enabled ? 'On' : 'Off'}</td> 
-                  </tr> 
-                )) 
-              )} 
-            </tbody> 
-          </table> 
-        </div> 
-      </section> 
-      
-      {/* Goal creation form */} 
-      <div className="dashboard-panel max-w-md w-full h-auto"> 
-        <SectionHeading title="New Savings Goal" infoKey="newGoal" />
-        <form onSubmit={handleGoalSubmit} className="space-y-4"> 
-          <div> 
-            <label htmlFor="goal-name" className="form-label"> 
-              Name 
-            </label> 
-            <div className="relative"> 
-              <Target className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /> 
-              <input 
-                id="goal-name" 
-                name="name" 
-                type="text" 
-                value={goalForm.name} 
-                onChange={handleGoalFormChange} 
-                placeholder="e.g. Emergency fund" 
-                className={inputClasses} 
-              /> 
-            </div> 
-          </div> 
-          
-          <div> 
-            <label htmlFor="target_amount" className="form-label"> 
-              Target Amount 
-            </label> 
-            <div className="relative"> 
-              <Wallet className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /> 
-              <input 
-                id="target_amount" 
-                name="target_amount" 
-                type="number" 
-                step="0.01" 
-                min="0" 
-                value={goalForm.target_amount} 
-                onChange={handleGoalFormChange} 
-                placeholder="Enter amount"
-                className={inputClasses} 
-              /> 
-            </div> 
-          </div> 
-          
-          <div> 
-            <label htmlFor="target_date" className="form-label"> 
-              Target Date (optional) 
-            </label> 
-            <input 
-              id="target_date" 
-              name="target_date" 
-              type="date" 
-              value={goalForm.target_date} 
-              onChange={handleGoalFormChange}
-              min={getTodayDateInputValue()}
-              className="input-field"
-            /> 
-          </div> 
-    
-          
-          <button 
-            type="submit" 
-            disabled={savingGoal} 
-            className="btn-primary w-full disabled:opacity-60" 
-          > 
-            {savingGoal ? 'Creating...' : 'Create Goal'} 
-          </button> 
-        </form> 
-      </div> 
-      
-      {/* Goal progress cards */} 
-      <section aria-label="Goal progress"> 
-        <SectionHeading
-          title="Goal Progress"
-          infoKey="goalProgress"
-          as="h3"
-          className="panel-heading"
-        /> 
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-3 w-full"> 
-          {goals.length === 0 ? ( 
-            <div className="md:col-span-3">
-              <EmptyState
-                title="No savings goals yet"
-                description="Create a goal above, deposit in your bank, then add that amount here to track progress."
-              />
-            </div>
-          ) : ( 
-            goals.map((g) => { 
-              const current = Number(g.current_amount || 0);
-              const target = Number(g.target_amount || 0);
-              const remaining = Math.max(0, target - current);
-              const pct = 
-                target > 0 
-                  ? Math.min(100, Math.round((current / target) * 100)) 
-                  : 0;
-              const isComplete = target > 0 && current >= target;
-              const isSavingThis = savingContributionId === g.id;
-              const isEditing = editingGoalId === g.id;
-              const isSavingEdit = savingGoalEditId === g.id;
-              
-              return ( 
-                <div 
-                  key={g.id} 
-                  className="dashboard-panel-inner flex flex-col justify-between gap-3" 
-                > 
-                  <div className="mb-1 flex items-center justify-between gap-2"> 
-                    {isEditing ? (
-                      <input
-                        type="text"
-                        value={goalEditDraft.name}
-                        onChange={(event) =>
-                          setGoalEditDraft((prev) => ({ ...prev, name: event.target.value }))
-                        }
-                        className="input-field py-1.5"
-                        aria-label="Edit goal name"
-                      />
-                    ) : (
-                      <h3 className="text-sm font-medium text-white">{g.name}</h3>
-                    )}
-                    <div className="flex items-center gap-1">
-                      <Target className="h-4 w-4 text-blue-400" />
-                      <button
-                        type="button"
-                        onClick={() => (isEditing ? setEditingGoalId(null) : startEditGoal(g))}
-                        className="rounded-lg p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white"
-                        aria-label={isEditing ? `Cancel editing ${g.name}` : `Edit ${g.name}`}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmAction({
-                            type: 'goal',
-                            id: g.id,
-                            label: g.name,
-                          })
-                        }
-                        className="rounded-lg p-1.5 text-white/60 transition hover:bg-rose-500/15 hover:text-rose-300"
-                        aria-label={`Delete ${g.name}`}
+                        onClick={() => setConfirmAction({ type: 'goal', row: goal, label: goal.name })}
+                        className="budget-row-delete"
+                        aria-label={`Delete ${goal.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -759,88 +1137,234 @@ function Budgets({ transactions, userId, currency = 'ZAR', budgetResetDay = 1 })
                   </div>
 
                   {isEditing ? (
-                    <div className="space-y-2">
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={goalEditDraft.target_amount}
-                        onChange={(event) =>
-                          setGoalEditDraft((prev) => ({
-                            ...prev,
-                            target_amount: event.target.value,
-                          }))
-                        }
-                        className="input-field py-1.5"
-                        aria-label="Edit target amount"
-                        placeholder="Target amount"
-                      />
-                      <button
-                        type="button"
-                        disabled={isSavingEdit}
-                        onClick={() => handleSaveGoalEdit(g.id)}
-                        className="btn-primary w-full py-2 text-xs disabled:opacity-60"
-                      >
+                    <form
+                      className="goal-edit-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        handleSaveGoalEdit(goal.id);
+                      }}
+                    >
+                      <Field label="Name" id={`edit-goal-name-${goal.id}`}>
+                        <TextInput
+                          id={`edit-goal-name-${goal.id}`}
+                          value={goalEditDraft.name}
+                          onChange={(event) =>
+                            setGoalEditDraft((previous) => ({ ...previous, name: event.target.value }))
+                          }
+                        />
+                      </Field>
+                      <Field label="Target" id={`edit-goal-target-${goal.id}`}>
+                        <MoneyInput
+                          currency={currency}
+                          id={`edit-goal-target-${goal.id}`}
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={goalEditDraft.target_amount}
+                          onChange={(event) =>
+                            setGoalEditDraft((previous) => ({
+                              ...previous,
+                              target_amount: event.target.value,
+                            }))
+                          }
+                        />
+                      </Field>
+                      <Field label="Target date" id={`edit-goal-date-${goal.id}`}>
+                        <DateInput
+                          id={`edit-goal-date-${goal.id}`}
+                          value={goalEditDraft.target_date}
+                          onChange={(event) =>
+                            setGoalEditDraft((previous) => ({
+                              ...previous,
+                              target_date: event.target.value,
+                            }))
+                          }
+                          disabled={!goalEditDraft.has_target_date}
+                        />
+                      </Field>
+                      <label className="goal-no-date-option">
+                        <input
+                          type="checkbox"
+                          checked={!goalEditDraft.has_target_date}
+                          onChange={(event) =>
+                            setGoalEditDraft((previous) => ({
+                              ...previous,
+                              has_target_date: !event.target.checked,
+                            }))
+                          }
+                        />
+                        <span>No target date</span>
+                      </label>
+                      <Button type="submit" disabled={isSavingEdit} className="w-full">
                         {isSavingEdit ? 'Saving…' : 'Save changes'}
-                      </button>
-                    </div>
+                      </Button>
+                    </form>
                   ) : (
                     <>
-                      <p className="text-2xl font-semibold text-blue-400"> 
-                        {formatCurrency(current, currency)}{' '} 
-                        <span className="text-sm font-normal text-blue-300/80"> 
-                          / {formatCurrency(target, currency)} 
-                        </span> 
-                      </p> 
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-white/10 ring-1 ring-white/10"> 
-                        <div className="h-full rounded-full bg-white transition-all duration-300" style={{ width: `${pct}%` }} /> 
-                      </div>
-                      <p className="text-xs text-white/70">
-                        {isComplete
-                          ? 'Goal reached'
-                          : `${pct}% saved · ${formatCurrency(remaining, currency)} remaining`}
+                      <p className="goal-amount">
+                        {formatMoney(saved, currency)} <span>of {formatMoney(target, currency)}</span>
                       </p>
-                      {g.target_date && ( 
-                        <p className="text-xs text-white/70">Target date: {g.target_date}</p> 
-                      )}
-
-                      {!isComplete && (
-                        <div className="mt-1 flex gap-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={contributionDrafts[g.id] ?? ''}
-                            onChange={(event) => handleContributionChange(g.id, event.target.value)}
-                            placeholder="Add amount"
-                            aria-label={`Contribute to ${g.name}`}
-                            className="input-field min-w-0 flex-1 py-2"
-                          />
-                          <button
-                            type="button"
-                            disabled={isSavingThis}
-                            onClick={() => handleAddContribution(g.id)}
-                            className="btn-primary shrink-0 px-3 py-2 text-xs disabled:opacity-60"
-                          >
-                            {isSavingThis ? 'Saving…' : 'Add'}
-                          </button>
+                      <div
+                        className="goal-progress-track"
+                        role="progressbar"
+                        aria-label={`${goal.name} progress`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={percent}
+                      >
+                        <div className="goal-progress-fill" style={{ width: `${percent}%` }} />
+                      </div>
+                      {isComplete ? (
+                        <p className="goal-status">Goal reached</p>
+                      ) : isOverdue ? (
+                        <div className="goal-overdue-status">
+                          <div className="goal-status-copy">
+                            <Badge tone="danger">Overdue</Badge>
+                            <p>Target date passed {Math.abs(daysUntilTarget)} days ago</p>
+                          </div>
+                          <div className="goal-overdue-actions">
+                            <Button type="button" variant="secondary" onClick={() => startEditGoal(goal)}>
+                              Extend date
+                            </Button>
+                            <Button type="button" variant="ghost" onClick={() => startEditGoal(goal)}>
+                              Change target
+                            </Button>
+                          </div>
                         </div>
+                      ) : goal.target_date ? (
+                        <p className="goal-status">
+                          {formatMoney(perWeek, currency)} a week to reach it by {formatGoalDate(goal.target_date)}
+                        </p>
+                      ) : (
+                        <p className="goal-status">No target date</p>
+                      )}
+                      {!isComplete && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="goal-add-button"
+                          disabled={isSavingThis || Boolean(goalContributionError)}
+                          onClick={() => openContributionSheet(goal.id)}
+                        >
+                          {isSavingThis ? 'Saving…' : 'Add'}
+                        </Button>
                       )}
                     </>
                   )}
-                </div> 
-              ); 
-            }) 
-          )} 
-        </div> 
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {activeContributionGoal && (
+        <div
+          className="budget-sheet-backdrop"
+          role="presentation"
+          onClick={() => setActiveContributionGoalId(null)}
+        >
+          <section
+            className="budget-sheet goal-contribution-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="goal-contribution-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="goal-contribution-title" className="panel-title">
+              Add to {activeContributionGoal.name}
+            </h2>
+            <p className="panel-subtitle">This moves money from an account and does not count as an expense.</p>
+            <form
+              className="mt-5 space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleAddContribution(activeContributionGoal.id);
+              }}
+            >
+              <Field label="Amount" id="goal-contribution-amount" error={contributionError.includes('amount') ? contributionError : ''}>
+                <MoneyInput
+                  currency={currency}
+                  id="goal-contribution-amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={contributionDrafts[activeContributionGoal.id] ?? ''}
+                  onChange={(event) => {
+                    handleContributionChange(activeContributionGoal.id, event.target.value);
+                    setContributionError('');
+                  }}
+                  placeholder="0.00"
+                  required
+                />
+              </Field>
+              <Field
+                label="From which account?"
+                id="goal-contribution-account"
+                error={contributionError.includes('account') ? contributionError : ''}
+              >
+                <Select
+                  id="goal-contribution-account"
+                  value={activeContributionAccountId}
+                  onChange={(event) => {
+                    setContributionAccountDrafts((previous) => ({
+                      ...previous,
+                      [activeContributionGoal.id]: event.target.value,
+                    }));
+                    setContributionError('');
+                  }}
+                  required
+                >
+                  <option value="">Choose an account</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {activeContributionAccount && (
+                <div className="goal-account-preview">
+                  <p><span>Current balance</span><strong>{formatMoney(activeContributionBalance, currency)}</strong></p>
+                  <p>
+                    <span>New account balance</span>
+                    <strong className={projectedContributionBalance < 0 ? 'is-negative' : ''}>
+                      {formatMoney(projectedContributionBalance, currency)}
+                    </strong>
+                  </p>
+                </div>
+              )}
+              {accounts.length === 0 && (
+                <p className="goal-status">Add an account before recording a contribution.</p>
+              )}
+              {contributionError && !contributionError.includes('amount') && !contributionError.includes('account') && (
+                <p role="alert" className="text-sm text-[var(--danger)]">{contributionError}</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setActiveContributionGoalId(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={
+                    savingContributionId === activeContributionGoal.id ||
+                    accounts.length === 0
+                  }
+                >
+                  {savingContributionId === activeContributionGoal.id ? 'Saving…' : 'Add contribution'}
+                </Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmAction)}
         title={confirmAction?.type === 'goal' ? 'Delete savings goal?' : 'Delete category budget?'}
         message={
           confirmAction
-            ? `This will permanently remove "${confirmAction.label}". This cannot be undone.`
+            ? `This removes "${confirmAction.label}". You can briefly restore it with Undo.`
             : ''
         }
         confirmLabel="Delete"

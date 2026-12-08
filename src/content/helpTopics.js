@@ -7,7 +7,7 @@ export const HELP_TOPICS = [
       'Create an account on the sign-in page with email and password, and accept the Terms and Privacy Policy.',
       'After login you land on Overview — your home view for this budget period.',
       'Open Accounts first and add at least one cash, bank, or mobile-wallet account. SpendWise never asks for card numbers or bank passwords.',
-      'Set a monthly budget on Overview, then use Add Expense to record spending.',
+      'Set a monthly budget on Overview, then use the Add expense button to record spending.',
       'On a phone, tap the menu icon to open the sidebar.',
     ],
   },
@@ -40,7 +40,7 @@ export const HELP_TOPICS = [
     title: 'Expenses',
     summary: 'Add, search, export, print, and delete spending.',
     items: [
-      'Use Add Expense (or + Add New Expense in the header) to record a payment from an account.',
+      'Use the Add expense button to record a payment from an account.',
       'Choose date, category, account, and amount. Dates cannot be in the future.',
       'If the category is Other, add a short description.',
       'On Transactions, search by description or category, export a CSV, or print a preview.',
@@ -73,12 +73,11 @@ export const HELP_TOPICS = [
   {
     id: 'analytics',
     title: 'Analytics',
-    summary: 'Spot trends, month-over-month changes, and insights.',
+    summary: 'Compare category spending and review daily trends.',
     items: [
-      'Open Analytics for spending trends, this-month vs last-month category comparison, and insight cards.',
-      'Trend range (30 days, 3 months, 6 months, or all time) affects the trend chart only.',
-      'Insights and the month comparison always use calendar months.',
-      'Insights appear once you have enough transactions to compare.',
+      'Open Analytics for ranked category changes, daily spending, and a this-month vs last-month comparison.',
+      'Trend range (30 days, 3 months, 6 months, or all) affects the trend chart only.',
+      'Category changes and the month comparison always use calendar months.',
     ],
   },
   {
@@ -86,7 +85,7 @@ export const HELP_TOPICS = [
     title: 'Settings & profile',
     summary: 'Currency, budget reset day, password, and display name.',
     items: [
-      'Settings → Preferences: choose currency (USD, EUR, GBP, ZAR, SZL, CAD, AUD).',
+      'Settings → Preferences: choose your currency (E, USD, EUR, GBP, ZAR, CAD, AUD).',
       'Budget reset day (1–28) is when your budget period starts. Overview metrics and charts use that window.',
       'Change your password in Settings. It must be at least 8 characters with a letter, a number, and a special character.',
       'Update your display name and photo from the profile card in the sidebar.',
